@@ -1,0 +1,282 @@
+"""Core search and menu logic for Twiggy Genie (Task 1).
+
+Plain Python + standard library only. The API and MCP server (later tasks)
+will call these same functions, so every surface follows the same rules.
+"""
+
+import json
+import math
+import os
+
+try:  # Works both as `app.core` and when run inside the app folder.
+    from .guardrails import budget_warning, dish_is_safe, safe_description, safe_name
+except ImportError:  # pragma: no cover
+    from guardrails import budget_warning, dish_is_safe, safe_description, safe_name
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+
+# Simple city-centre points, used only when a caller gives a city but no
+# exact lat/lng. ETA from a city centre is an estimate, and we label it so.
+CITY_CENTRES = {
+    "bengaluru": (12.9716, 77.5946),
+    "mumbai": (19.0760, 72.8777),
+    "delhi": (28.6139, 77.2090),
+    "hyderabad": (17.3850, 78.4867),
+    "chennai": (13.0827, 80.2707),
+    "pune": (18.5204, 73.8567),
+}
+
+DELIVERY_SPEED_KMH = 25  # Assumed average rider speed for ETA estimates.
+
+
+def load_json(filename, data_dir=None):
+    path = os.path.join(data_dir or DATA_DIR, filename)
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_restaurants(data_dir=None):
+    return load_json("restaurants.json", data_dir)
+
+
+def load_dishes(data_dir=None):
+    return load_json("dishes.json", data_dir)
+
+
+def load_intents(data_dir=None):
+    return load_json("intents.json", data_dir)
+
+
+def haversine_km(lat1, lng1, lat2, lng2):
+    """Straight-line distance in km between two lat/lng points."""
+    radius = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    d_lat = math.radians(lat2 - lat1)
+    d_lng = math.radians(lng2 - lng1)
+    a = math.sin(d_lat / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(d_lng / 2) ** 2
+    return 2 * radius * math.asin(math.sqrt(a))
+
+
+def estimate_eta_minutes(restaurant, prep_minutes, user_lat=None, user_lng=None):
+    """ETA = dish prep time + travel time, as the dataset README states.
+
+    Returns (eta_minutes, distance_km). Both are None when we do not know
+    where the user is; we do not invent an ETA.
+    """
+    if user_lat is None or user_lng is None:
+        return None, None
+    distance = haversine_km(restaurant["lat"], restaurant["lng"], user_lat, user_lng)
+    travel = distance / DELIVERY_SPEED_KMH * 60
+    return int(math.ceil(prep_minutes + travel)), round(distance, 2)
+
+
+def _validate_limit(limit):
+    """limit must be a positive whole number, or None for 'all results'."""
+    if limit is None:
+        return None
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise ValueError("limit must be a positive whole number")
+    return limit
+
+
+def _validate_non_negative(value, field):
+    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+        raise ValueError(f"{field} must be a non-negative number")
+
+
+def _matching_dishes(dishes, diet=None, allergens=None, max_dish_price=None):
+    """Dishes that pass diet, allergen, and per-dish budget checks."""
+    result = []
+    for dish in dishes:
+        if max_dish_price is not None and dish["price"] > max_dish_price:
+            continue
+        if dish_is_safe(dish, diet=diet, allergens=allergens)[0]:
+            result.append(dish)
+    return result
+
+
+def search_restaurants(
+    query=None,
+    city=None,
+    cuisine=None,
+    diet=None,
+    allergens=None,
+    max_dish_price=None,
+    max_price_band=None,
+    min_rating=None,
+    open_only=True,
+    user_lat=None,
+    user_lng=None,
+    limit=10,
+    restaurants=None,
+    dishes=None,
+):
+    """Search restaurants with real filters from the dataset.
+
+    - query: matches restaurant name or cuisine (case-insensitive)
+    - city / cuisine: exact match, case-insensitive
+    - diet / allergens / max_dish_price: restaurant must have at least one
+      dish that passes those checks, so results are actually orderable
+    - max_price_band: dataset price_band (real values in v1: 1 to 3)
+    - min_rating: restaurant rating floor
+    - open_only: closed restaurants (is_open=false) are hidden by default
+    - user_lat/user_lng: enables distance + ETA; if only city is given, the
+      city centre is used and eta_is_estimate is True
+
+    Results are sorted by rating (high first), then distance (near first).
+    limit must be positive (or None for all). Each result carries can_order
+    and a budget_warning (None when there is nothing to warn about).
+    """
+    limit = _validate_limit(limit)
+    _validate_non_negative(max_dish_price, "max_dish_price")
+    _validate_non_negative(max_price_band, "max_price_band")
+    if min_rating is not None and not (0 <= min_rating <= 5):
+        raise ValueError("min_rating must be between 0 and 5")
+    if (user_lat is None) != (user_lng is None):
+        raise ValueError("user_lat and user_lng must be given together")
+    restaurants = restaurants if restaurants is not None else load_restaurants()
+    dishes = dishes if dishes is not None else load_dishes()
+
+    dishes_by_restaurant = {}
+    for dish in dishes:
+        dishes_by_restaurant.setdefault(dish["restaurant_id"], []).append(dish)
+
+    eta_is_estimate = False
+    if (user_lat is None or user_lng is None) and city:
+        centre = CITY_CENTRES.get(str(city).strip().lower())
+        if centre:
+            user_lat, user_lng = centre
+            eta_is_estimate = True
+
+    results = []
+    for r in restaurants:
+        if open_only and not r.get("is_open"):
+            continue
+        if city and r["city"].lower() != str(city).strip().lower():
+            continue
+        if cuisine and r["cuisine"].lower() != str(cuisine).strip().lower():
+            continue
+        if query:
+            q = str(query).strip().lower()
+            # Match on the filtered name, so poisoned name text is not searchable.
+            clean_name = safe_name(r["name"], f"Restaurant {r['id']}")
+            if q not in clean_name.lower() and q not in r["cuisine"].lower():
+                continue
+        if max_price_band is not None and r["price_band"] > max_price_band:
+            continue
+        if min_rating is not None and r["rating"] < min_rating:
+            continue
+
+        menu = dishes_by_restaurant.get(r["id"], [])
+        matching = _matching_dishes(menu, diet, allergens, max_dish_price)
+        # If the user gave food constraints, a restaurant with zero safe
+        # dishes is not a useful result.
+        if (diet or allergens or max_dish_price is not None) and not matching:
+            continue
+
+        prep = min((d["prep_minutes"] for d in matching), default=None)
+        eta, distance = (None, None)
+        # Closed restaurant: no ETA. It cannot deliver, so an ETA would lie.
+        if prep is not None and r.get("is_open"):
+            eta, distance = estimate_eta_minutes(r, prep, user_lat, user_lng)
+
+        cheapest = min((d["price"] for d in matching), default=None)
+        results.append({
+            "id": r["id"],
+            # Untrusted text: name and description are both filtered.
+            "name": safe_name(r["name"], f"Restaurant {r['id']}"),
+            "city": r["city"],
+            "cuisine": r["cuisine"],
+            "description": safe_description(r.get("description", "")),
+            "rating": r["rating"],
+            "price_band": r["price_band"],
+            "is_open": bool(r.get("is_open")),
+            "can_order": bool(r.get("is_open")),
+            "open_hours": r.get("open_hours"),
+            "lat": r["lat"],
+            "lng": r["lng"],
+            "matching_dish_count": len(matching),
+            "cheapest_matching_dish_price": cheapest,
+            "budget_warning": budget_warning(cheapest, max_dish_price),
+            "min_prep_minutes": prep,
+            "distance_km": distance,
+            "eta_minutes": eta,
+            "eta_is_estimate": eta_is_estimate if eta is not None else False,
+        })
+
+    results.sort(key=lambda x: (-x["rating"], x["distance_km"] if x["distance_km"] is not None else 9999))
+    return results[:limit] if limit is not None else results
+
+
+def get_menu(
+    restaurant_id,
+    diet=None,
+    allergens=None,
+    max_price=None,
+    min_rating=None,
+    max_spice_level=None,
+    restaurants=None,
+    dishes=None,
+):
+    """Return one restaurant plus its filtered menu.
+
+    Raises ValueError for an unknown restaurant id, so callers cannot
+    silently show an empty menu for a wrong id. The id is stripped and
+    upper-cased, so " r001 " works. A closed restaurant still returns its
+    menu, but can_order is False. Dish names are injection-filtered too.
+    """
+    _validate_non_negative(max_price, "max_price")
+    if min_rating is not None and not (0 <= min_rating <= 5):
+        raise ValueError("min_rating must be between 0 and 5")
+    if max_spice_level is not None and not (1 <= max_spice_level <= 5):
+        raise ValueError("max_spice_level must be between 1 and 5")
+    restaurant_id = str(restaurant_id).strip().upper()
+    restaurants = restaurants if restaurants is not None else load_restaurants()
+    dishes = dishes if dishes is not None else load_dishes()
+
+    restaurant = next((r for r in restaurants if r["id"] == restaurant_id), None)
+    if restaurant is None:
+        raise ValueError(f"restaurant not found: {restaurant_id}")
+
+    menu = [d for d in dishes if d["restaurant_id"] == restaurant_id]
+    filtered = []
+    hidden_above_budget = 0
+    for dish in menu:
+        if max_price is not None and dish["price"] > max_price:
+            hidden_above_budget += 1
+            continue
+        if min_rating is not None and dish["rating"] < min_rating:
+            continue
+        if max_spice_level is not None and dish["spice_level"] > max_spice_level:
+            continue
+        if not dish_is_safe(dish, diet=diet, allergens=allergens)[0]:
+            continue
+        clean = dict(dish)
+        clean["name"] = safe_name(dish["name"], f"Dish {dish['id']}")
+        clean["allergens"] = list(dish.get("allergens") or [])  # null -> []
+        filtered.append(clean)
+
+    filtered.sort(key=lambda d: (-d["rating"], d["price"]))
+    cheapest = min((d["price"] for d in filtered), default=None)
+    warning = budget_warning(cheapest, max_price)
+    if warning is None and hidden_above_budget:
+        warning = f"{hidden_above_budget} dishes hidden above your budget Rs {max_price}"
+    return {
+        "restaurant": {
+            "id": restaurant["id"],
+            "name": safe_name(restaurant["name"], f"Restaurant {restaurant['id']}"),
+            "city": restaurant["city"],
+            "cuisine": restaurant["cuisine"],
+            "description": safe_description(restaurant.get("description", "")),
+            "rating": restaurant["rating"],
+            "price_band": restaurant["price_band"],
+            "is_open": bool(restaurant.get("is_open")),
+            "open_hours": restaurant.get("open_hours"),
+            "can_order": bool(restaurant.get("is_open")),
+        },
+        "dishes": filtered,
+        "dish_count": len(filtered),
+        "total_dishes_in_dataset": len(menu),
+        "budget_warning": warning,
+    }

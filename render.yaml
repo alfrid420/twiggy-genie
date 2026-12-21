@@ -1,0 +1,13 @@
+# Render (free tier) deploy config. No secrets, no API key needed:
+# Genie is deterministic and identity comes from the eval bearer token.
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
