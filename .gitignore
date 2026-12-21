@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 .env
 .venv/
+
+# Screenshots and bundled photos stay out of git (snapshot push is text-only)
+screenshots/
+app/static/

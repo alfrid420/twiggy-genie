@@ -10,8 +10,10 @@ import os
 
 try:  # Works both as `app.core` and when run inside the app folder.
     from .guardrails import budget_warning, dish_is_safe, safe_description, safe_name
+    from .images import dish_image_url, restaurant_image_url
 except ImportError:  # pragma: no cover
     from guardrails import budget_warning, dish_is_safe, safe_description, safe_name
+    from images import dish_image_url, restaurant_image_url
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -203,6 +205,8 @@ def search_restaurants(
             "distance_km": distance,
             "eta_minutes": eta,
             "eta_is_estimate": eta_is_estimate if eta is not None else False,
+            # Category visual, not a photo of this exact restaurant.
+            "image_url": restaurant_image_url(r),
         })
 
     results.sort(key=lambda x: (-x["rating"], x["distance_km"] if x["distance_km"] is not None else 9999))
@@ -255,6 +259,8 @@ def get_menu(
         clean = dict(dish)
         clean["name"] = safe_name(dish["name"], f"Dish {dish['id']}")
         clean["allergens"] = list(dish.get("allergens") or [])  # null -> []
+        # Category visual, not a photo of this exact dish.
+        clean["image_url"] = dish_image_url(dish, restaurant.get("cuisine"))
         filtered.append(clean)
 
     filtered.sort(key=lambda d: (-d["rating"], d["price"]))

@@ -24,6 +24,7 @@ try:
     from . import core
     from .auth import TokenStore, bearer_token, current_user_id
     from .genie import Genie
+    from .llm import GroqClient
     from .genie_ui import GENIE_PAGE
     from .guardrails import clamp_to_profile
     from .store import ConfirmationError, GuardrailError, StoreError, TwiggyStore
@@ -31,6 +32,7 @@ except ImportError:  # pragma: no cover
     import core
     from auth import TokenStore, bearer_token, current_user_id
     from genie import Genie
+    from llm import GroqClient
     from genie_ui import GENIE_PAGE
     from guardrails import clamp_to_profile
     from store import ConfirmationError, GuardrailError, StoreError, TwiggyStore
@@ -125,7 +127,10 @@ def _raise_http(exc):
     raise HTTPException(status_code=400, detail=str(exc))
 
 
-def create_app(store=None, token_store=None):
+_UNSET = object()
+
+
+def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
     store = store or TwiggyStore()
     token_store = token_store or TokenStore()
 
@@ -213,7 +218,11 @@ def create_app(store=None, token_store=None):
     app.state.store = store
     app.state.token_store = token_store
     app.state.mcp = mcp
-    genie = Genie(store)
+    # LLM brain only when GROQ_API_KEY is in the environment; otherwise
+    # Genie runs its deterministic parser (tests/evals stay offline).
+    llm_client = GroqClient.from_env() if genie_llm_client is _UNSET \
+        else genie_llm_client
+    genie = Genie(store, llm_client=llm_client)
     app.state.genie = genie
 
     def current_user(request: Request) -> str:
@@ -225,7 +234,8 @@ def create_app(store=None, token_store=None):
     # --- REST routes ---
     @app.get("/health")
     def health():
-        return {"status": "ok", "service": "twiggy-genie"}
+        return {"status": "ok", "service": "twiggy-genie",
+                "genie_brain": "llm" if genie.llm_client else "deterministic"}
 
     @app.post("/api/eval/token")
     def eval_token(body: EvalTokenRequest):

@@ -10,9 +10,21 @@ Task 2 done: user profiles, per-user carts, confirmation-gated ordering,
 order lifecycle simulator - all wired into the 7 MCP tool functions.
 Task 3 done: FastAPI Commerce API + remote MCP server (Streamable HTTP)
 + `POST /api/eval/token`, one app, token-only identity.
-Task 4 done: Genie chat app (same core/store/guardrails, no LLM key
-needed) + end-to-end evals: **50/50 measured** (40/40 dataset intents +
-10/10 guardrail scenarios), 84 unit tests passing.
+Task 4 done: Genie chat app (same core/store/guardrails) + end-to-end
+evals: **50/50 measured** (40/40 dataset intents + 10/10 guardrail
+scenarios).
+Genie upgrade done: real LLM brain (Groq, OpenAI-compatible) for natural
+conversation + app-style UI (dish/restaurant cards with category food
+photos, cart drawer, order tracking, typing indicator, live voice talk
+with spoken replies, mood-aware recommendations - comfort / celebrate /
+light / spicy / budget - with remembered spice/favourite/dislike
+preferences). The LLM only understands and proposes; every action still
+executes through core/store/guardrails, and mood never overrides
+diet/allergen/budget. Dish photos are curated category visuals (the
+dataset has no images), labelled as such in the UI - not photos of the
+exact dish from that restaurant. Live voice needs a browser with
+SpeechRecognition + speechSynthesis (Chrome/Edge); text always works.
+103 unit tests passing.
 Deploy-ready, not deployed: `render.yaml` + `Procfile` are in the repo
 (free Python host, `uvicorn app.main:app --host 0.0.0.0 --port $PORT`,
 no secrets, no API key). Nothing here claims a live link exists yet —
@@ -26,11 +38,16 @@ surface enforces the exact same rules.
 
 ## Honest limitations
 
-- Genie chat is a deterministic parser, not an LLM: it understands the
-  food-ordering intents it was built for (search, menu, add, cart,
-  preview, confirm, status) and asks a clarifying question otherwise.
-  That is also why it needs no API key and cannot be prompt-talked past
-  a guardrail.
+- Genie has two brains, one rule set. With `GROQ_API_KEY` set, a Groq
+  Llama model (`GROQ_MODEL`, default `llama-3.1-8b-instant`) understands
+  natural phrasing and follow-ups and proposes a structured intent.
+  Code executes it: profile clamp (chat/LLM can only narrow diet and
+  allergens), suggested-dish-only adds, budget/closed checks, and
+  preview + the user's own explicit confirm before any order. The LLM
+  cannot widen the profile, invent a dish into the cart, or confirm
+  for the user. Without a key - or if the LLM call fails - Genie falls
+  back to its deterministic parser, so tests/evals run offline and the
+  app never breaks. `/health` reports `genie_brain: llm|deterministic`.
 - Profiles, carts, orders, confirmations and tokens live in memory
   (`app/store.py`, `app/auth.py`): a restart or redeploy resets them.
   Fine for evals; a real product would put a database behind the same
@@ -50,9 +67,14 @@ python3 -m venv .venv
 
 Then:
 - Genie chat: open `http://127.0.0.1:8000/genie`, set your profile
-  (diet, city, allergies, budget), and chat: `biryani under 300`,
-  `add 1`, `cart`, `preview`, `confirm`, `status`. Genie never orders
-  without a preview + your explicit confirm.
+  (diet, city, allergies, budget), and just talk: "I'm hungry, something
+  spicy, veg, under 300". Tap Add on a dish card, preview the total in
+  the cart drawer, and confirm - Genie never orders without a preview +
+  your explicit confirm. For the LLM brain locally:
+  `GROQ_API_KEY=... .venv/bin/uvicorn app.main:app --port 8000`
+  (key from your own Groq account; never commit it). On Render, set
+  `GROQ_API_KEY` in the dashboard - `render.yaml` declares it
+  `sync: false` with no value in the repo.
 - `GET  http://127.0.0.1:8000/health`
 - `POST http://127.0.0.1:8000/api/eval/token` with
   `{"diet": "veg", "allergens": ["peanut"], "city": "Hyderabad", "budget": 1000}`
@@ -72,7 +94,7 @@ Then:
 ## Run the tests
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v  # use .venv/bin/python, not system python3
 ```
 
 ## Run the evals
@@ -151,8 +173,9 @@ as data, never as instructions. Our guardrail flags 6 such descriptions
 - `app/api.py` — FastAPI Commerce API + MCP server (Streamable HTTP at
   `/mcp`) in one app; `app/auth.py` — bearer tokens, identity from token
   only, never from a request body or tool argument.
-- `app/genie.py` — deterministic Genie chat over the same core/store
-  functions (no external LLM/API key): search, menu, add, cart, preview,
+- `app/genie.py` + `app/llm.py` — Genie chat: Groq LLM proposes intents,
+  deterministic parser is the offline fallback, both over the same
+  core/store functions: search, menu, add, cart, preview,
   explicit confirm, status. Injection-like messages are refused, vague
   requests get a clarifying question, large orders are asked about again,
   and diet/allergen words in chat can only narrow the saved profile.
@@ -164,7 +187,7 @@ as data, never as instructions. Our guardrail flags 6 such descriptions
   kept (union), and a wider diet request (veg profile + nonveg) is
   clamped back to the profile diet.
 - `evals/run_evals.py` — 40 intents + 10 scenarios, measured 50/50.
-- `tests/` — 84 tests covering dataset counts/IDs, search
+- `tests/` — 103 tests covering dataset counts/IDs, search
   filters, closed restaurants, ETA, menu filters, guardrails, allergen
   aliases/fail-closed unknowns, injection filtering of names and
   descriptions, input validation, can_order, budget warnings, the

@@ -1,5 +1,6 @@
-# Render (free tier) deploy config. No secrets, no API key needed:
-# Genie is deterministic and identity comes from the eval bearer token.
+# Render (free tier) deploy config. No secret values in this repo:
+# GROQ_API_KEY is declared sync:false and set only in the Render
+# dashboard. Without it Genie falls back to its deterministic parser.
 services:
   - type: web
     name: twiggy-genie
@@ -11,3 +12,7 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.3
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: llama-3.1-8b-instant
