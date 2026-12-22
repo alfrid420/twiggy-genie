@@ -95,7 +95,10 @@ NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
 
 CONFIRM_WORDS = {"yes", "confirm", "confirmed", "place", "place order",
                  "place the order", "order it", "go ahead", "ok confirm",
-                 "yes confirm", "confirm order"}
+                 "yes confirm", "confirm order", "yes please",
+                 "ok place it", "place it", "confirm please", "yep",
+                 "yeah", "sure", "ok", "okay", "yes place it",
+                 "go ahead please", "please confirm", "do it"}
 CANCEL_WORDS = {"no", "cancel", "stop", "never mind", "nevermind"}
 
 # Mood magic: feelings -> search flavour + a warm one-line reason.
@@ -157,6 +160,9 @@ class Genie:
         # Callable messages -> dict, or None for deterministic-only.
         # The API layer passes GroqClient.from_env(); tests inject fakes.
         self.llm_client = llm_client
+        # Brain truth: what ACTUALLY answered last, never just config.
+        self.last_brain = None
+        self.last_brain_fallback = False
         self.sessions = {}  # user_id -> session dict (never client supplied)
 
     def _session(self, user_id):
@@ -168,6 +174,13 @@ class Genie:
         })
 
     # --- small helpers ----------------------------------------------------
+    @staticmethod
+    def _norm(message):
+        # "yes." / "confirm!" / "Yes, please!" == their plain forms.
+        text = str(message or "").strip().lower()
+        text = re.sub(r"[!?.,;:\"()]+", " ", text)
+        return " ".join(text.split())
+
     def _reply(self, text, action, **data):
         result = {"reply": text, "action": action}
         result.update(data)
@@ -201,6 +214,10 @@ class Genie:
         return int(match.group(1)) if match else None
 
     def _parse_quantity(self, text):
+        match = re.search(r"\badd\s+(\d+|one|two|three|four|five)\b", text)
+        if match:
+            word = match.group(1)
+            return int(word) if word.isdigit() else NUMBER_WORDS[word]
         match = re.search(r"\b(\d+)\s*(?:x\s*)?(?:paneer|chicken|veg|egg|"
                           r"mutton|biryani|dosa|thali|plates?|items?|orders?)\b",
                           text)
@@ -217,12 +234,20 @@ class Genie:
         found = []
         for word, allergen in ALLERGEN_WORDS.items():
             if re.search(r"\b(?:no|without|allergic to|allergy to|avoid|"
-                         r"free from)\s+(?:\w+\s+)?" + re.escape(word) + r"\b",
+                         r"free from|don't eat|do not eat|can't eat|"
+                         r"cannot eat|never eat|hate|dislike)\s+"
+                         r"(?:\w+\s+)?" + re.escape(word) + r"\b",
                          text) or f"{word} free" in text or f"{word}-free" in text:
                 if allergen not in found:
                     found.append(allergen)
         if "gluten free" in text or "gluten-free" in text:
             found.append("gluten")
+        for direct in ("dairy", "gluten", "soy", "peanut", "shellfish",
+                       "tree nut", "egg"):
+            if re.search(r"\b(?:no|without|allergic to|avoid|don't eat|"
+                         r"do not eat|can't eat)\s+" + direct + r"s?\b",
+                         text) and direct.replace(" ", "_") not in found:
+                found.append(direct.replace(" ", "_"))
         return found
 
     def _requested_diet(self, text):
@@ -270,8 +295,13 @@ class Genie:
         if re.search(r"\b(love|like|prefer|extra)\b[^.]*\bspicy\b", text) \
                 or "spicy kick" in text:
             prefs["spice"] = "spicy"
-        if re.search(r"\b(not too spicy|mild|less spicy|no spice)\b", text):
+        if re.search(r"\b(not too spicy|not spicy|mild|less spicy|"
+                     r"no spice|without spice)\b", text):
             prefs["spice"] = "mild"
+        for ingredient in ("onion", "garlic", "coriander", "capsicum"):
+            if re.search(r"\b(?:without|no)\s+" + ingredient + r"\b", text) \
+                    and ingredient not in prefs["dislikes"]:
+                prefs["dislikes"].append(ingredient)
         for term in FOOD_TERMS:
             if term in ("food", "lunch", "dinner", "breakfast"):
                 continue
@@ -298,6 +328,11 @@ class Genie:
                 dish_term = dish_term or name_term
                 break
         params = dict(params or {})
+        if re.search(r"\b(desserts?|sweets?|mithai)\b", text) \
+                and not params.get("cuisine"):
+            params["cuisine"] = "Desserts"
+            if params.get("dish_term") in ("dessert", "desserts", "sweet"):
+                params.pop("dish_term", None)
         mood = params.pop("mood", None) or self._detect_mood(text)
         if mood in MOODS:
             for key, value in MOODS[mood]["params"].items():
@@ -355,6 +390,21 @@ class Genie:
             named = run_search(None, query=name_match.group(1).strip())
             if named:
                 restaurants = named
+        if not restaurants and cuisine == "Desserts":
+            # Dessert dishes only exist in Desserts restaurants, which
+            # some cities lack. Show real desserts from where they are,
+            # labelled plainly - never pass off idli as dessert.
+            restaurants = core.search_restaurants(
+                city=None, cuisine="Desserts", diet=diet,
+                allergens=allergens, max_dish_price=budget, limit=5,
+                restaurants=list(self.store.restaurants.values()),
+                dishes=list(self.store.dishes.values()))
+            if restaurants:
+                fallback_note = (
+                    f" There is no dessert restaurant in {city} in the "
+                    f"data, so these real dessert options are in "
+                    f"{restaurants[0]['city']} - delivery to {city} may "
+                    f"not be possible.")
         if not restaurants and cuisine:
             # The dataset has no restaurant of this cuisine in this city.
             # Offer safe places in the city instead, and say so plainly.
@@ -391,7 +441,8 @@ class Genie:
                     if use_term and dish_term \
                             and dish_term not in dish["name"].lower():
                         continue
-                    if ("spicy" in text or params.get("spicy")) \
+                    if (("spicy" in text and "not spicy" not in text)
+                            or params.get("spicy")) \
                             and dish["spice_level"] < 3:
                         continue
                     if ("light" in text or params.get("light")) \
@@ -621,7 +672,7 @@ class Genie:
 
     # --- main entry -------------------------------------------------------------
     def handle(self, user_id, message):
-        text = " ".join(str(message or "").strip().lower().split())
+        text = self._norm(message)
         session = self._session(user_id)
         profile = self.store.get_profile(user_id)
 
@@ -638,23 +689,39 @@ class Genie:
                         "replace cart", "cheaper options",
                         "something spicy", "show my cart",
                         "preview my order", "track my order",
-                        "add something sweet", "something sweet")
+                        "add something sweet", "something sweet",
+                        "something light")
             or "status" in text or text.startswith("track")
             or contains_prompt_injection(text)[0]
             or self._conflict(text, profile) is not None
             or self._parse_quantity(text) >= 5)
         if self.llm_client is None or explicit:
-            return self._record(session, message,
-                                self._handle_deterministic(user_id, message))
+            self.last_brain = "deterministic"
+            self.last_brain_fallback = False
+            result = self._handle_deterministic(user_id, message)
+            result["brain"] = "deterministic"
+            result["brain_fallback"] = False
+            return self._record(session, message, result)
         try:
             result = self._handle_llm(user_id, message, text, session, profile)
+            self.last_brain = "llm"
+            self.last_brain_fallback = False
+            result["brain"] = "llm"
+            result["brain_fallback"] = False
         except Exception:
             # LLM/network/parse failure: deterministic parser, never break.
+            # Truthfully labelled - never claim the LLM answered.
             result = self._handle_deterministic(user_id, message)
+            self.last_brain = "deterministic"
+            self.last_brain_fallback = True
+            result["brain"] = "deterministic"
+            result["brain_fallback"] = True
+            result["reply"] += (" (AI brain was unreachable, so my "
+                                 "built-in parser answered.)")
         return self._record(session, message, result)
 
     def _handle_deterministic(self, user_id, message):
-        text = " ".join(str(message or "").strip().lower().split())
+        text = self._norm(message)
         session = self._session(user_id)
         profile = self.store.get_profile(user_id)
 
@@ -698,7 +765,8 @@ class Genie:
         # Confirm / place: only after a preview in this chat.
         if text in CONFIRM_WORDS or text.startswith("confirm "):
             pending = session["pending_add"]
-            if pending and pending.get("kind") == "large":
+            if pending and pending.get("kind") == "large" \
+                    and not session["pending_preview"]:
                 session["pending_add"] = None
                 return self._add(user_id, pending["dish_id"],
                                  pending["quantity"])
@@ -750,6 +818,10 @@ class Genie:
         if text in ("add something sweet", "something sweet"):
             return self._search(user_id, profile, text,
                                 params={"cuisine": "Desserts"})
+        if text == "something light":
+            return self._search(user_id, profile, text,
+                                params={"cuisine": "Healthy",
+                                        "light": True})
         if text in ("preview", "checkout", "check out", "show preview",
                     "order summary", "place order preview",
                     "preview my order"):
@@ -810,7 +882,8 @@ class Genie:
                 return self._reply(str(exc), "status_blocked")
             return self._reply(
                 f"Order {status['order_id']} from "
-                f"{status['restaurant_name']}: {status['status']}, total "
+                f"{status['restaurant_name']}: "
+                f"{status['status'].replace('_', ' ')}, total "
                 f"{_money(status['total'])}.", "status", order=status)
 
         if text.startswith("menu") or re.search(r"\bmenu\s+(r\d{3}|\d+)\b", text):

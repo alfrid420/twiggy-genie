@@ -365,3 +365,86 @@ class TinaBugFixTest(unittest.TestCase):
                        "Pay on delivery (demo", "rel=\"icon\"",
                        "sendQueue", "usedNames"):
             self.assertIn(marker, GENIE_PAGE)
+
+
+class EcosystemBugFixTest(unittest.TestCase):
+    def setUp(self):
+        self.store, self.genie = make_genie(None)
+
+    def test_b1_something_light_chip_searches(self):
+        result = self.genie.handle("u", "Something light")
+        self.assertEqual(result["action"], "search")
+        self.assertTrue(result["dishes"])
+        for dish in result["dishes"]:
+            self.assertLessEqual(dish["spice_level"], 2)
+
+    def test_b2_dessert_under_200_real_desserts(self):
+        result = self.genie.handle("u", "Dessert under 200")
+        self.assertEqual(result["action"], "search")
+        self.assertTrue(result["dishes"])
+        for dish in result["dishes"]:
+            self.assertLessEqual(dish["price"], 200)
+            self.assertTrue(any(k in dish["name"].lower() for k in
+                                ("custard", "jamun", "brownie", "rasmalai",
+                                 "chikki")), dish)
+        # Hyderabad has no Desserts restaurant: note must say so.
+        self.assertIn("no dessert restaurant in Hyderabad", result["reply"])
+
+    def test_b3_b6_ui_markers(self):
+        from app.genie_ui import GENIE_PAGE
+        for marker in ("Restaurants - tap View menu", "cartReopen",
+                       "paddingBottom", "safe picks never ignore",
+                       "budget of at least", "Mic could not hear",
+                       "Added ✓"):
+            self.assertIn(marker, GENIE_PAGE)
+
+
+class Round2FixTest(unittest.TestCase):
+    def test_brain_truth_fallback_labelled(self):
+        def broken(messages):
+            raise RuntimeError("groq down")
+        store, genie = make_genie(broken)
+        result = genie.handle("u", "biryani under 300 please")
+        self.assertEqual(result["brain"], "deterministic")
+        self.assertTrue(result["brain_fallback"])
+        self.assertIn("built-in parser answered", result["reply"])
+        self.assertEqual(genie.last_brain, "deterministic")
+
+    def test_punctuation_and_natural_confirm(self):
+        for word in ("yes please", "yes.", "confirm!", "ok place it"):
+            store, genie = make_genie(None)
+            genie.handle("u", "biryani under 300")
+            genie.handle("u", "add 1")
+            genie.handle("u", "preview")
+            result = genie.handle("u", word)
+            self.assertEqual(result["action"], "order_placed", word)
+
+    def test_negation_parsing_never_inverts(self):
+        store, genie = make_genie(None)
+        self.assertIn("peanut", genie._extra_allergens("no peanuts please"))
+        self.assertIn("egg", genie._extra_allergens("i don't eat egg"))
+        self.assertIn("dairy", genie._extra_allergens("without dairy"))
+        result = genie.handle("u", "biryani, not spicy, without onion")
+        self.assertEqual(result["action"], "search")
+        for dish in result["dishes"]:
+            self.assertLessEqual(dish["spice_level"], 2)
+            self.assertNotIn("onion", dish["name"].lower())
+
+    def test_budget_null_rejected_server_side(self):
+        from fastapi.testclient import TestClient
+        from app.api import create_app
+        client = TestClient(create_app(genie_llm_client=None))
+        token = client.post("/api/eval/token", json={
+            "diet": "veg", "city": "Hyderabad", "budget": 500}).json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        bad = client.post("/api/profile", json={"budget": None},
+                          headers=headers)
+        self.assertEqual(bad.status_code, 422)
+        health = client.get("/health").json()
+        self.assertIn("genie_brain_configured", health)
+
+    def test_voice_recovery_markers(self):
+        from app.genie_ui import GENIE_PAGE
+        for marker in ("Mic permission was denied", "barge-in",
+                       "brainStatus", "recovering"):
+            self.assertIn(marker, GENIE_PAGE)

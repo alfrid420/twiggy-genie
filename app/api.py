@@ -234,8 +234,13 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
     # --- REST routes ---
     @app.get("/health")
     def health():
+        configured = "llm" if genie.llm_client else "deterministic"
         return {"status": "ok", "service": "twiggy-genie",
-                "genie_brain": "llm" if genie.llm_client else "deterministic"}
+                # Actual last brain, not just configuration: if Groq
+                # silently fell back, health says deterministic.
+                "genie_brain": genie.last_brain or configured,
+                "genie_brain_configured": configured,
+                "genie_brain_fallback": genie.last_brain_fallback}
 
     @app.post("/api/eval/token")
     def eval_token(body: EvalTokenRequest):
@@ -259,6 +264,10 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
         # Merge update: only fields actually sent are changed.
         updates = {k: v for k, v in body.model_dump().items()
                    if k in body.model_fields_set}
+        if "budget" in updates and (updates["budget"] is None
+                                    or updates["budget"] < 1):
+            raise HTTPException(status_code=422,
+                                detail="budget must be at least 1")
         try:
             return store.set_profile(user_id, **updates)
         except StoreError as exc:

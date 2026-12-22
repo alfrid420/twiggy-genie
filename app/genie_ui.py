@@ -230,6 +230,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   </section>
 
   <div id="connecting">Connecting to Genie…</div>
+  <div id="brainStatus" class="meta" style="text-align:center"></div>
   <section id="chatCard">
     <div id="liveBar"><span id="liveStatus">🎙 Listening…</span>
       <span style="flex:1"></span>
@@ -240,6 +241,9 @@ GENIE_PAGE = """<!DOCTYPE html>
 </main>
 
 <div id="cartBar" aria-live="polite"></div>
+<button id="cartReopen" style="display:none;position:fixed;right:16px;
+  bottom:92px;z-index:6;border-radius:999px;box-shadow:0 8px 22px rgba(0,0,0,.25)"
+  onclick="renderCart(lastCart)"></button>
 
 <div id="composer">
   <button id="liveTalk" title="Talk live with Genie">🎙 Talk live</button>
@@ -332,12 +336,14 @@ function dishCard(dish) {
     ' · ★ ' + dish.rating + ' · ' + dish.prep_minutes + ' min' +
     (dish.spice_level >= 4 ? ' · 🌶🌶' : dish.spice_level >= 3 ? ' · 🌶' : '')));
   if (dish.allergens && dish.allergens.length) {
-    card.appendChild(el('div', 'meta', 'Contains: ' + dish.allergens.join(', ')));
+    card.appendChild(el('div', 'meta', 'Contains: ' +
+      dish.allergens.map(a => a.replace(/_/g, ' ')).join(', ')));
   }
   const row = el('div', 'addrow');
   row.appendChild(el('span', 'price', 'Rs ' + dish.price));
   const add = el('button', '', 'Add');
-  add.onclick = () => send('add ' + dish.id);
+  add.onclick = () => { add.disabled = true; add.textContent = 'Added ✓';
+                        send('add ' + dish.id); };
   row.appendChild(add);
   card.appendChild(row);
   return card;
@@ -362,23 +368,41 @@ function restaurantCard(rest) {
 }
 function renderCards(data) {
   const dishes = data.dishes || (data.menu && data.menu.dishes) || [];
-  if (dishes.length) {
+  const seen = new Set();
+  const unique = dishes.filter(d => {
+    const key = d.name.split('(')[0].trim().toLowerCase() + '|' + d.price;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (unique.length) {
     const grid = el('div', 'cards');
-    dishes.slice(0, 6).forEach(d => grid.appendChild(dishCard(d)));
+    unique.slice(0, 6).forEach(d => grid.appendChild(dishCard(d)));
     log.appendChild(grid);
-  } else if (data.restaurants && data.restaurants.length) {
+  }
+  if (data.restaurants && data.restaurants.length) {
+    const title = el('div', 'meta', 'Restaurants - tap View menu:');
+    title.style.marginTop = '8px';
+    log.appendChild(title);
     const grid = el('div', 'cards');
-    data.restaurants.slice(0, 4).forEach(r => grid.appendChild(restaurantCard(r)));
+    data.restaurants.slice(0, 4)
+      .forEach(r => grid.appendChild(restaurantCard(r)));
     log.appendChild(grid);
   }
   scrollDown();
 }
+let lastCart = null;
 function renderCart(cart) {
+  lastCart = cart;
+  const reopen = document.getElementById('cartReopen');
   if (!cart || !cart.items || !cart.items.length) {
     cartBar.className = '';
     cartBar.replaceChildren();
+    if (reopen) reopen.style.display = 'none';
+    document.body.style.paddingBottom = '';
     return;
   }
+  if (reopen) reopen.style.display = 'none';
   cartBar.className = 'open';
   cartBar.replaceChildren();
   cartBar.appendChild(el('strong', '',
@@ -406,8 +430,22 @@ function renderCart(cart) {
   const preview = el('button', '', 'Preview order');
   preview.onclick = () => send('preview');
   const close = el('button', 'ghost', 'Close');
-  close.onclick = () => { cartBar.className = ''; };
+  close.onclick = () => {
+    cartBar.className = '';
+    document.body.style.paddingBottom = '';
+    const reopen = document.getElementById('cartReopen');
+    if (reopen && lastCart && lastCart.items.length) {
+      reopen.textContent = '🛒 Cart · Rs ' + lastCart.subtotal;
+      reopen.style.display = 'block';
+    }
+  };
   cartBar.append(preview, close);
+  // Reserve space so the fixed cart bar never covers chips/replies.
+  requestAnimationFrame(() => {
+    document.body.style.paddingBottom =
+      (cartBar.offsetHeight + 90) + 'px';
+    scrollDown();
+  });
 }
 async function cartQty(dishId, quantity) {
   try {
@@ -419,7 +457,7 @@ async function cartQty(dishId, quantity) {
       : await fetchRetry('/api/cart/items/' + dishId, {
           method: 'PATCH', headers,
           body: JSON.stringify({quantity: quantity,
-                                confirm_budget: true})});
+                                confirm_budget: false})});
     const data = await res.json();
     if (!res.ok) {
       addMsg(data.detail || 'Could not update cart.', 'genie');
@@ -535,6 +573,14 @@ async function send(message) {
     if (data.order) renderOrder(data.order);
     if (data.action === 'order_placed') renderCart(null);
     renderChips(data.suggestions);
+    const brain = document.getElementById('brainStatus');
+    if (brain && data.brain) {
+      brain.textContent = data.brain === 'llm'
+        ? '🧠 AI brain: Groq LLM'
+        : data.brain_fallback
+          ? '🧠 AI brain unreachable - built-in parser answered'
+          : '🧠 Built-in parser (safety command)';
+    }
     if (liveMode && data.reply) speak(data.reply);
     return data;
   } catch (err) {
@@ -564,6 +610,9 @@ async function loadSamples() {
         '/api/restaurants/' + rest.id + '/menu', {headers})).json();
       for (const dish of (menu.dishes || [])) {
         if (shown >= 4) break;
+        if (dish.price > Number(document.getElementById('budget').value)) {
+          continue;  // safe picks never ignore the budget
+        }
         const nameKey = dish.name.split('(')[0].trim().toLowerCase();
         if (usedPhotos.has(dish.image_url) || usedNames.has(nameKey)) continue;
         usedPhotos.add(dish.image_url);
@@ -573,16 +622,28 @@ async function loadSamples() {
         shown++;
       }
     }
+    if (!shown) {
+      box.appendChild(el('div', 'meta',
+        'Nothing safe within your budget right now - raise the budget ' +
+        'in your profile or ask me for cheaper options.'));
+    }
   } catch (err) { /* samples are a bonus; chat still works */ }
 }
 async function startChat(announce) {
+  const budgetValue = Number(document.getElementById('budget').value);
+  if (!budgetValue || budgetValue < 1) {
+    alert('Please enter a budget of at least Rs 1.');
+    document.getElementById('budget').value = 1000;
+    document.getElementById('profileCard').classList.remove('hidden');
+    return;
+  }
   const allergens = document.getElementById('allergens').value
     .split(',').map(s => s.trim()).filter(Boolean);
   const profile = {
     diet: document.getElementById('diet').value,
     city: document.getElementById('city').value,
     allergens: allergens,
-    budget: Number(document.getElementById('budget').value) || null
+    budget: budgetValue
   };
   document.body.classList.add('connecting');
   try {
@@ -701,7 +762,10 @@ function speak(text) {
     if (liveMode) scheduleListen(700);  // let the room go quiet first
   };
   utterance.onend = done;
-  utterance.onerror = done;
+  utterance.onerror = () => {
+    setLiveStatus('Voice output hiccup - captions still work', '');
+    done();
+  };
   speechSynthesis.cancel();  // fires stale onend - guarded by mySeq
   speechSynthesis.speak(utterance);
 }
@@ -716,7 +780,12 @@ function listenAgain() {
     recognition.interimResults = false;
     recognition.onresult = event => {
       const said = event.results[0][0].transcript;
-      if (speaking || isEcho(said)) { scheduleListen(500); return; }
+      if (isEcho(said)) { scheduleListen(500); return; }
+      if (speaking) {  // barge-in: user voice stops Genie talking
+        utteranceSeq++;
+        speaking = false;
+        if ('speechSynthesis' in window) speechSynthesis.cancel();
+      }
       noSpeechStreak = 0;
       setLiveStatus('🧞 Genie is thinking…', '');
       send(said);  // reply is spoken by send() in live mode
@@ -730,8 +799,16 @@ function listenAgain() {
           return;
         }
         scheduleListen(600 * noSpeechStreak);  // backoff, no tight loop
+      } else if (event.error === 'not-allowed' ||
+                 event.error === 'service-not-allowed') {
+        liveMode = false;
+        liveBar.className = '';
+        addMsg('Mic permission was denied, so live talk is off. ' +
+               'Allow the mic in your browser site settings, then tap ' +
+               'Talk live again - typing works meanwhile.', 'genie');
       } else if (event.error !== 'aborted') {
-        setLiveStatus('Mic hiccup - tap Talk live again', '');
+        setLiveStatus('Mic hiccup - recovering…', '');
+        scheduleListen(1200);  // recover, never a silent dead mic
       }
     };
   }
@@ -773,6 +850,8 @@ if (Recognition) {
     const once = new Recognition();
     once.lang = 'en-IN';
     once.onresult = event => send(event.results[0][0].transcript);
+    once.onerror = () => addMsg(
+      'Mic could not hear that - please try again or type.', 'genie');
     once.start();
   };
 }
