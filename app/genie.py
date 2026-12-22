@@ -766,6 +766,15 @@ class Genie:
                             or "light" in text) \
                             and dish["spice_level"] > 2:
                         continue
+                    if params.get("light") and not params.get("sick") \
+                            and not dish_term and not any(
+                                term in dish["name"].lower() for term in (
+                                    "salad", "khichdi", "idli", "upma",
+                                    "sprouts", "lemon rice", "chaat",
+                                    "soup", "dosa", "uttapam")):
+                        # Light means gentle food, never biryani or
+                        # dessert that merely has low spice (Tina live).
+                        continue
                     if params.get("sick") and not any(
                             term in dish["name"].lower()
                             for term in DERIVED_CATEGORY_TERMS["sick"]):
@@ -831,7 +840,11 @@ class Genie:
                              and ("soup" in d["name"].lower()
                                   or "khichdi" in d["name"].lower()))]
             rest = [d for d in unique if d not in protected]
-            if rest and rotation:
+            if rest and rotation and not (
+                    params.get("spicy") or params.get("light")
+                    or params.get("sick") or want_dessert or dish_term):
+                # Rotation must never move the hottest/lightest pick
+                # away from first place (Tina: Mysore dosa last).
                 shift = rotation % len(rest)
                 rest = rest[shift:] + rest[:shift]
             picks = (protected + rest)[:5]
@@ -1290,7 +1303,8 @@ class Genie:
         # deterministic way, LLM or not.
         explicit = (
             not text or text in CONFIRM_WORDS or text in CANCEL_WORDS
-            or text.startswith(("confirm ", "add ", "menu"))
+            or text.startswith(("confirm ", "add ", "menu",
+                                "keep ", "switch to "))
             or _is_cart_intent(text)
             or text in ("preview", "checkout", "clear cart", "empty cart",
                         "status", "help", "hi", "hello", "hey",
@@ -1305,7 +1319,7 @@ class Genie:
                     or re.match(r"^(remove|delete)\b", text)
                     or text in (
                         "add something sweet", "something sweet",
-                        "dessert under 200")
+                        "dessert under 200", "soup")
             or "status" in text or text.startswith("track")
             or text.startswith("surprise me")
             or "allergic to everything" in text
@@ -1500,25 +1514,40 @@ class Genie:
         if text == "cheaper options":
             last = session["last_dishes"]
             cap = min((d["price"] for d in last), default=300)
+            previous = {d["name"].split(" (")[0].strip().lower()
+                        for d in last}
+            was_dessert = bool(last) and all(
+                d.get("category") == "dessert" for d in last)
             result = self._search(
                 user_id, profile, text,
                 params={"budget": int(cap) - 1, "strict_budget": True})
             result["dishes"] = sorted(
-                (d for d in result["dishes"] if d["price"] < cap),
-                key=lambda d: d["price"])
+                (d for d in result["dishes"]
+                 if d["price"] < cap
+                 and d["name"].split(" (")[0].strip().lower()
+                 not in previous
+                 and (was_dessert
+                      or d.get("category") != "dessert")),
+                key=lambda d: d["price"])[:5]
             if not result["dishes"]:
+                # Honest none WITHOUT re-rendering the same cards
+                # (Tina: cheaper repeated the same 5 incl. Rs 270).
                 session["last_dishes"] = last
-                result["restaurants"] = session["last_restaurants"]
+                result["restaurants"] = []
                 result["reply"] = (
                     f"Those are already the cheapest safe picks at "
                     f"{_money(cap)} - nothing safe is cheaper for your "
-                    "profile, so I have not shown pricier dishes as "
-                    "'cheaper'.")
-                result["dishes"] = last
+                    "profile, so I have not repeated the same cards "
+                    "as 'cheaper'.")
+                result["dishes"] = []
                 result["suggestions"] = ["Something light",
                                          "Show my cart"]
             else:
                 session["last_dishes"] = result["dishes"]
+                places = {d["restaurant_name"] for d in result["dishes"]}
+                result["restaurants"] = [
+                    r for r in result["restaurants"]
+                    if r["name"] in places]
                 result["reply"] = (
                     f"Cheaper than {_money(cap)}: " + result["reply"])
             return result
@@ -1798,8 +1827,27 @@ class Genie:
             if "biryani" in original and "biryani" not in alt_text:
                 alt_text += " biryani"
             result = self._search(user_id, profile, alt_text)
-            result["reply"] = ("Keeping your profile as is - here are "
-                               "biryani-like safe picks. " + result["reply"])
+            biryani = [d for d in result.get("dishes", [])
+                       if "biryani" in d["name"].lower()]
+            if biryani:
+                result["dishes"] = biryani
+                session["last_dishes"] = biryani
+                places = {d["restaurant_name"] for d in biryani}
+                result["restaurants"] = [
+                    r for r in result.get("restaurants", [])
+                    if r["name"] in places]
+                names = " and ".join(d["name"] for d in biryani[:2])
+                result["reply"] = (
+                    f"Keeping your profile as is - {names} "
+                    "below, tap Add on a card.")
+            else:
+                result = self._search(user_id, profile,
+                                      "something light")
+                result["reply"] = (
+                    "Keeping your profile as is. There is no safe "
+                    "veg biryani for your profile in this city right "
+                    "now, so here are light safe picks instead. "
+                    + result["reply"])
             return result
 
         # Vague requests get one clarifying question, never a guess-order.
@@ -1843,7 +1891,9 @@ class Genie:
                     f"Your profile is {profile['diet']}, so I can't add "
                     f"that yet. Switch to {target_label}, or keep "
                     f"{profile['diet']}?"
-                    + (" Meanwhile, here are safe biryani-like picks:"
+                    + (" Meanwhile, safe biryani-like picks below: "
+                       + ", ".join(d["name"]
+                                   for d in result["dishes"][:2]) + "."
                        if result.get("dishes") else
                        " No safe biryani-like picks in this city."))
                 result["suggestions"] = [

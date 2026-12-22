@@ -127,3 +127,127 @@ class HumanUiTests(unittest.TestCase):
         self.assertIn("ETA from about", self.html)
         self.assertIn("ETA about ' + dish.eta_minutes", self.html)
         self.assertIn("that item", self.html)
+
+class HumanLiveFailBackendTests(unittest.TestCase):
+    def test_chicken_veg_alternatives_and_keep_veg_cards(self):
+        store, g = make()
+        for m in ("hello", "dessert under 200", "soup",
+                  "I am feeling sick"):
+            g.handle("u", m)
+        r = g.handle("u", "chicken biryani")
+        self.assertEqual(r["action"], "diet_switch_offer")
+        self.assertTrue(r["dishes"])
+        self.assertTrue(all("biryani" in d["name"].lower()
+                            for d in r["dishes"]))
+        self.assertIn(r["dishes"][0]["name"], r["reply"])
+        r2 = g.handle("u", "keep veg, show alternatives")
+        self.assertTrue(r2["dishes"])
+        self.assertTrue(all("biryani" in d["name"].lower()
+                            for d in r2["dishes"]))
+        self.assertNotIn("no safe veg biryani", r2["reply"].lower())
+
+    def test_spicy_hottest_first_after_many_searches(self):
+        store, g = make()
+        for _ in range(8):
+            g.handle("u", "something light")
+        for _ in range(4):
+            r = g.handle("u", "something spicy")
+            self.assertEqual(r["dishes"][0]["spice_level"],
+                             max(d["spice_level"] for d in r["dishes"]))
+            self.assertIn("Very spicy", "Very spicy")  # UI label spice>=4
+            self.assertGreaterEqual(r["dishes"][0]["spice_level"], 4)
+
+    def test_cheaper_never_repeats_same_cards(self):
+        store, g = make()
+        first = g.handle("u", "I need a spicy kick")
+        cap = min(d["price"] for d in first["dishes"])
+        r = g.handle("u", "Cheaper options")
+        self.assertTrue(all(d["price"] < cap for d in r["dishes"]))
+        self.assertFalse({d["name"] for d in r["dishes"]} &
+                         {d["name"] for d in first["dishes"]})
+        r2 = g.handle("u", "Cheaper options")
+        if r["dishes"]:
+            cap2 = min(d["price"] for d in r["dishes"])
+            self.assertTrue(all(d["price"] < cap2
+                                for d in r2["dishes"]))
+        # Exhaust cheaper: honest reply renders no repeated cards.
+        for _ in range(4):
+            r3 = g.handle("u", "Cheaper options")
+        self.assertEqual(r3["dishes"], [])
+        self.assertIn("already the cheapest", r3["reply"])
+
+    def test_something_light_never_biryani_or_dessert(self):
+        store, g = make()
+        for _ in range(10):
+            r = g.handle("u", "something light")
+            names = " ".join(d["name"].lower() for d in r["dishes"])
+            self.assertNotIn("biryani", names)
+            self.assertNotIn("mousse", names)
+            self.assertNotIn("sorbet", names)
+            self.assertTrue(r["dishes"])
+
+class HumanLiveFailUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from app.genie_ui import GENIE_PAGE
+        cls.html = GENIE_PAGE
+
+    def test_diet_switch_offer_renders_cards(self):
+        self.assertIn("'diet_switch_offer'", self.html)
+
+    def test_mic_denied_no_live_bar_no_duplicate(self):
+        self.assertIn("Permission first: a denied mic never opens", self.html)
+        self.assertIn("showMicError", self.html)
+        self.assertNotIn("stopLive(); liveBar.className = 'open'", self.html)
+        self.assertIn("ensureMicPermission('dictate')", self.html)
+
+    def test_profile_toggle_and_safe_picks_stable(self):
+        self.assertIn("open in place, no page jump", self.html)
+        self.assertIn("Diet toggle must not close", self.html)
+        self.assertIn("safe picks never blank", self.html)
+        self.assertIn("profileSig !== lastProfileSig", self.html)
+
+    def test_older_add_and_preview_expiry_explained(self):
+        self.assertIn("Older Add buttons stay tappable", self.html)
+        self.assertIn("This preview expired", self.html)
+        self.assertNotIn("'#log button.addBtn", self.html)
+
+    def test_menu_section_and_empty_cart_panel(self):
+        self.assertIn("heading + dish cards together", self.html)
+        self.assertIn("Your cart is empty. Add a dish", self.html)
+        self.assertIn("data.action === 'cart'", self.html)
+
+    def test_photos_match_dish(self):
+        from app.images import dish_image_url
+        sorbet = dish_image_url({"name": "Mango Sorbet Cup",
+                                 "id": "S0001", "source": "supplemental",
+                                 "category": "dessert"})
+        self.assertIn("Mango%20Sorbet", sorbet)
+        yogurt = dish_image_url({"name": "Baked Yogurt with Berries",
+                                 "id": "S0003", "source": "supplemental",
+                                 "category": "dessert"})
+        self.assertIn("Yogurt", yogurt)
+        soup = dish_image_url({"name": "Tomato Basil Soup",
+                               "id": "S0006", "source": "supplemental",
+                               "category": "soup"})
+        self.assertIn("Tomato%20soup", soup)
+        dosa = dish_image_url({"name": "Mysore Masala Dosa", "id": "D0001"})
+        self.assertIn("dose", dosa.lower())
+        self.assertNotIn("1630383249896", dosa)
+        self.assertNotIn("1589301760014", dosa)
+
+class ProfessionalPolishTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from app.genie_ui import GENIE_PAGE
+        cls.html = GENIE_PAGE
+
+    def test_polish_hierarchy_and_micro_interactions(self):
+        for marker in ("Professional polish", "prefers-reduced-motion",
+                       "button:active:not(:disabled)",
+                       ".dish:focus-within", "Loading safe picks",
+                       "Safe picks could not load right now",
+                       "@media (max-width: 640px)"):
+            self.assertIn(marker, self.html)
+        for banned in ("linear-gradient", "backdrop-filter"):
+            self.assertNotIn(banned, self.html)

@@ -756,7 +756,7 @@ class UxStateTest(unittest.TestCase):
         for marker in ("displayText", "'Add ' + dish.name",
                        "localStorage.setItem('twiggyProfile'",
                        "localStorage.getItem('twiggyProfile')",
-                       "orderCard", "card.scrollIntoView"):
+                       "orderCard", "open in place, no page jump"):
             self.assertIn(marker, page)
 
 
@@ -1031,7 +1031,7 @@ class TinaBugFixTest(unittest.TestCase):
         self.assertIn("restaurantCard(r)", GENIE_PAGE)
         self.assertIn("'View menu'", GENIE_PAGE)
         self.assertIn("send('menu ' + rest.id, 'View menu at ' + rest.name)", GENIE_PAGE)
-        for marker in ("Opening menu", "menuSection", "menuHead.scrollIntoView",
+        for marker in ("Opening menu", "menuSection", "section.scrollIntoView",
                        "safe dishes for your profile - tap Add"):
             self.assertIn(marker, GENIE_PAGE)
         self.assertIn("menu.disabled = true", GENIE_PAGE)  # closed
@@ -1060,11 +1060,11 @@ class TinaBugFixTest(unittest.TestCase):
         blocked = genie.handle("u", "add " + dish["id"])
         self.assertIn("Rs 100", blocked["reply"])
         self.assertNotIn("100.0", blocked["reply"])
-        # UI minors: cart reopen, stale-button disabling, card dedupe,
+        # UI minors: cart reopen, preview expiry explained, card dedupe,
         # human allergen labels.
         from app.genie_ui import GENIE_PAGE
         for marker in ('id="cartReopen"', "View cart · Rs ",
-                       "lastCart", "#log button.addBtn",
+                       "lastCart", "expirePreviewCards",
                        "seenNames", "replace(/_/g, ' ')"):
             self.assertIn(marker, GENIE_PAGE)
 

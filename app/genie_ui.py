@@ -197,6 +197,47 @@ GENIE_PAGE = """<!DOCTYPE html>
                 font-weight: 600; padding: 10px; }
   body.connecting #connecting { display: block; }
   body.connecting button { opacity: .55; }
+
+  /* Professional polish: clear hierarchy, calm spacing, one accent,
+     solid surfaces only - no gradients, glass or decorative clutter. */
+  body { font-size: 15px; line-height: 1.55; }
+  main { padding-top: 4px; }
+  #hero { padding: 26px 16px 28px; }
+  .greet { margin-top: 26px; }
+  .greet small { font-size: 14.5px; }
+  .samplesTitle { margin-top: 28px; font-size: 19px; }
+  #samples, .cards { gap: 16px; }
+  .dish, .rest { padding: 14px; border-radius: 14px; }
+  .dish h3, .rest h3 { font-size: 16.5px; font-weight: 650;
+                       letter-spacing: -.01em; margin-top: 12px; }
+  .dish img, .rest img { height: 172px; border-radius: 10px; }
+  .meta { font-size: 13px; line-height: 1.6; }
+  .price { font-size: 17px; letter-spacing: -.01em; }
+  .addrow { margin-top: 14px; padding-top: 12px;
+            border-top: 1px solid var(--line); }
+  .msg { padding: 13px 17px; animation: msgIn .18s ease-out; }
+  @keyframes msgIn { from { opacity: 0; transform: translateY(4px); }
+                     to { opacity: 1; transform: none; } }
+  button { transition: background .15s ease, border-color .15s ease,
+                       transform .08s ease, box-shadow .15s ease; }
+  button:active:not(:disabled) { transform: scale(.98); }
+  button.chip:hover { transform: translateY(-1px);
+                      box-shadow: 0 3px 10px rgba(28,28,28,.08); }
+  .dish:focus-within, .rest:focus-within {
+    outline: 3px solid rgba(226,55,68,.35); outline-offset: 2px; }
+  #composer input:focus { outline: none; border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(226,55,68,.15); }
+  #samples:empty { display: block; min-height: 196px; border-radius: 14px;
+    background: #efefef; animation: pulse 1.4s ease-in-out infinite; }
+  #samples:empty::after { content: "Loading safe picks for you\2026";
+    display: block; padding: 18px; color: var(--muted); font-size: 14px; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
+  .card { border-radius: 14px; padding: 18px; }
+  #cartBar { border-radius: 16px; padding: 18px; }
+  @media (prefers-reduced-motion: reduce) {
+    .msg, #samples:empty, .typing span, .liveDot { animation: none; }
+    button, .dish, .rest { transition: none; }
+  }
   @media (max-width: 640px) {
     main { padding: 0 12px 190px; }
     #hero { margin: 0 -12px 16px; padding: 16px 12px 20px; }
@@ -205,6 +246,12 @@ GENIE_PAGE = """<!DOCTYPE html>
     .msg { max-width: 92%; }
     .row { grid-template-columns: 1fr; }
     #composer #liveTalk { padding: 10px 14px; font-size: 14px; }
+    #composer { gap: 6px; padding-left: 10px; padding-right: 10px; }
+    #composer button { padding: 10px 13px; font-size: 14px; }
+    #composer input { padding: 11px 14px; font-size: 15px; }
+    .dish, .rest { padding: 11px; }
+    .samplesTitle { font-size: 17px; margin-top: 22px; }
+    #samples:empty { min-height: 150px; }
     #liveCaption { display: block; max-width: 34%; font-size: 13px; }
   }
 </style>
@@ -478,12 +525,14 @@ function restaurantCard(rest) {
 function renderCards(data, voiceTurn) {
   // Text/cards sync: refusal/clarify/chat replies never re-render
   // stale cards from an earlier search.
-  if (!['search', 'menu', 'large_order_confirm',
+  if (!['search', 'menu', 'large_order_confirm', 'diet_switch_offer',
         'refused_with_alternative'].includes(data.action)) return;
   // B3: search results show restaurant cards (with View menu) AND dish
   // cards -- restaurants are not just a text list any more.
   // Voice recommendations: top 3 dish cards only, never the whole menu.
-  if (!voiceTurn && data.restaurants && data.restaurants.length) {
+  if (!voiceTurn && data.action !== 'menu' &&
+      data.action !== 'closed_restaurant' &&
+      data.restaurants && data.restaurants.length) {
     const grid = el('div', 'cards');
     data.restaurants.slice(0, 5)
       .forEach(r => grid.appendChild(restaurantCard(r)));
@@ -503,30 +552,32 @@ function renderCards(data, voiceTurn) {
     return true;
   }).slice(0, voiceTurn ? 3
     : (data.action === 'menu' ? 25 : 6));
-  let menuHead = null;
   if (data.action === 'menu' || data.action === 'closed_restaurant') {
+    // One section: heading + dish cards together, scrolled to the
+    // top of the menu - never far below / jumping past it.
     const rest = (data.menu && data.menu.restaurant) || {};
-    const head = el('section', 'card menuSection');
-    head.id = 'menuSection';
-    head.appendChild(el('strong', '',
+    const section = el('section', 'card menuSection');
+    section.id = 'menuSection';
+    section.appendChild(el('strong', '',
       'Menu' + (rest.name ? ' · ' + rest.name : '')));
-    head.appendChild(el('div', 'meta', shown.length
+    section.appendChild(el('div', 'meta', shown.length
       ? shown.length + ' safe dishes for your profile - tap Add.'
       : 'No safe dishes here for your profile right now.'));
-    log.appendChild(head);
-    menuHead = head;
+    if (shown.length) {
+      const grid = el('div', 'cards');
+      shown.forEach(d => grid.appendChild(dishCard(d)));
+      section.appendChild(grid);
+    }
+    log.appendChild(section);
+    section.scrollIntoView({behavior: 'auto', block: 'start'});
+    return;
   }
   if (shown.length) {
     const grid = el('div', 'cards');
     shown.forEach(d => grid.appendChild(dishCard(d)));
     log.appendChild(grid);
   }
-  if (data.action === 'menu' || data.action === 'closed_restaurant') {
-    if (menuHead) menuHead.scrollIntoView({behavior: 'smooth',
-                                           block: 'start'});
-  } else {
-    scrollDown();
-  }
+  scrollDown();
 }
 function syncCartSpace() {
   // B4: reserve page space equal to the fixed cart bar (+ composer), so
@@ -547,13 +598,26 @@ function syncAddedButtons(cart) {
     b.disabled = added;
   });
 }
-function renderCart(cart) {
+function renderCart(cart, showEmpty) {
   syncAddedButtons(cart);
   if (!cart || !cart.items || !cart.items.length) {
     lastCart = null;
-    cartBar.className = '';
     cartReopen.className = '';
     cartBar.replaceChildren();
+    if (showEmpty) {
+      // Empty cart still gets a visible panel, not silence.
+      cartBar.className = 'open';
+      cartBar.appendChild(el('strong', '', 'Cart is empty now'));
+      cartBar.appendChild(el('div', 'items',
+        'Your cart is empty. Add a dish and it will show here.'));
+      const light = el('button', '', 'Something light');
+      light.onclick = () => send('something light');
+      const close = el('button', 'ghost', 'Close');
+      close.onclick = () => { cartBar.className = ''; syncCartSpace(); };
+      cartBar.append(light, close);
+    } else {
+      cartBar.className = '';
+    }
     syncCartSpace();
     return;
   }
@@ -628,7 +692,7 @@ async function cartQty(dishId, quantity, confirmBudget) {
       return;
     }
     const cart = data.items ? data : data.cart;
-    renderCart(cart);
+    renderCart(cart, !(cart && cart.items && cart.items.length));
     // Chips must match the cart after remove/qty, never stale.
     renderChips(cart && cart.items && cart.items.length
       ? ['Preview my order', 'Add something sweet']
@@ -636,8 +700,6 @@ async function cartQty(dishId, quantity, confirmBudget) {
     if (!cart || !cart.items || !cart.items.length) {
       document.querySelectorAll('.previewCard')
         .forEach(c => c.remove());
-      addMsg('Cart is empty now. Tell me what you feel like eating.',
-             'genie');
     }
     if (cart && cart.budget_warning) {
       addMsg('Note: ' + cart.budget_warning, 'genie');
@@ -666,10 +728,18 @@ function renderPreview(preview) {
   card.appendChild(lines);
   const row = el('div', 'addrow');
   const confirm = el('button', 'actionBtn confirmBtn', 'Confirm order');
-  confirm.onclick = () => send(preview.requires_budget_confirmation
-    ? 'confirm order budget' : 'confirm', 'Confirm order');
+  confirm.onclick = () => {
+    confirm.disabled = true; cancel.disabled = true;
+    confirm.textContent = 'Placing order…';
+    send(preview.requires_budget_confirmation
+      ? 'confirm order budget' : 'confirm', 'Confirm order');
+  };
   const cancel = el('button', 'ghost actionBtn cancelBtn', 'Cancel');
-  cancel.onclick = () => send('cancel');
+  cancel.onclick = () => {
+    confirm.disabled = true; cancel.disabled = true;
+    cancel.textContent = 'Cancelling…';
+    send('cancel');
+  };
   row.append(confirm, cancel);
   card.appendChild(row);
   log.appendChild(card);
@@ -809,6 +879,18 @@ function renderMoodChips() {
     box.appendChild(chip);
   });
 }
+function expirePreviewCards() {
+  // A preview the conversation moved past is labelled expired with
+  // its buttons removed - never pale unexplained disabled buttons.
+  document.querySelectorAll('.previewCard').forEach(c => {
+    if (c.dataset.expired) return;
+    c.dataset.expired = '1';
+    c.querySelectorAll('button').forEach(b => b.remove());
+    c.appendChild(el('div', 'meta',
+      'This preview expired because the conversation moved on - ' +
+      'ask for a fresh preview when ready.'));
+  });
+}
 let sending = false;
 let liveMode = false;
 const sendQueue = [];
@@ -822,11 +904,12 @@ async function send(message, displayText, voiceTurn) {
   sending = true;
   lastSaid = message;
   if (voiceTurn && liveMode) setLiveStatus('Thinking', '');
-  // Stale Add/View menu/Confirm/Refresh buttons from earlier replies
-  // are disabled; only the newest cards stay tappable.
-  document.querySelectorAll(
-    '#log button.addBtn, #log button.confirmBtn, #log button.cancelBtn')
-    .forEach(b => { b.disabled = true; });
+  // Older Add buttons stay tappable (syncAddedButtons owns their
+  // Added/Add state); only a superseded preview is expired, with
+  // a visible explanation instead of pale disabled buttons.
+  if (!/^(confirm|cancel|preview|cart|status|track|help)/.test(message) &&
+      message !== 'preview my order')
+    expirePreviewCards();
   document.getElementById('send').disabled = true;
   addMsg(displayText || message, 'me');
   const typing = showTyping();
@@ -838,9 +921,15 @@ async function send(message, displayText, voiceTurn) {
     });
     const data = await res.json();
     typing.remove();
-    addMsg(data.reply || friendlyDetail(data.detail), 'genie', !voiceTurn);
+    addMsg(data.reply || friendlyDetail(data.detail), 'genie',
+           !voiceTurn && data.action !== 'menu');
     renderCards(data, voiceTurn || liveMode);
-    if (data.cart) renderCart(data.cart);
+    if (data.action === 'menu') {
+      const section = document.getElementById('menuSection');
+      if (section) section.scrollIntoView({behavior: 'auto',
+                                            block: 'start'});
+    }
+    if (data.cart) renderCart(data.cart, data.action === 'cart');
     if (data.preview) renderPreview(data.preview);
     if (data.order) renderOrder(data.order);
     if (data.action === 'order_placed') renderCart(null);
@@ -875,7 +964,6 @@ async function loadSamples() {
       '/api/restaurants/search?limit=8&max_dish_price=' + budget)).json();
     if (mySeq !== samplesSeq) return;  // stale diet toggle result
     const box = document.getElementById('samples');
-    box.replaceChildren();
     const candidates = [];
     const usedPhotos = new Set();
     const usedNames = new Set();
@@ -901,16 +989,26 @@ async function loadSamples() {
       ? (new Date().getDate() + mySeq) % candidates.length : 0;
     if (mySeq !== samplesSeq) return;  // diet toggled meanwhile
     const rotated = candidates.slice(shift).concat(candidates.slice(0, shift));
-    rotated.slice(0, 6).forEach(dish => box.appendChild(dishCard(dish)));
-    if (!candidates.length) {
-      box.appendChild(el('div', 'meta',
+    if (candidates.length) {
+      // Swap only once new picks are ready: safe picks never blank.
+      const fragment = document.createDocumentFragment();
+      rotated.slice(0, 6).forEach(dish => fragment.appendChild(dishCard(dish)));
+      box.replaceChildren(fragment);
+    } else if (!box.children.length) {
+      box.replaceChildren(el('div', 'meta',
         'No safe picks within your Rs ' + budget + ' budget right now. ' +
         'Raise the budget in your profile, or ask Genie and it will ' +
         'show the cheapest safe options clearly labelled above budget.'));
-    }
-  } catch (err) { /* samples are a bonus; chat still works */ }
+    }  // else keep existing picks rather than blanking the section
+  } catch (err) {
+    const box = document.getElementById('samples');
+    if (!box.children.length) box.replaceChildren(el('div', 'meta',
+      'Safe picks could not load right now - ask Genie below and it ' +
+      'will find safe dishes for your profile.'));
+  }
 }
-async function startChat(announce) {
+let lastProfileSig = null;
+async function startChat(announce, closeProfile) {
   // B5: budget is required in the UI. An empty/invalid field must show
   // an error and keep the old profile -- never send budget=null.
   const budgetInput = document.getElementById('budget');
@@ -960,7 +1058,10 @@ async function startChat(announce) {
   } finally {
     document.body.classList.remove('connecting');
   }
-  document.getElementById('profileCard').classList.add('hidden');
+  // Diet toggle must not close an open profile panel; only the
+  // explicit Use-this-profile button closes it.
+  if (closeProfile)
+    document.getElementById('profileCard').classList.add('hidden');
   const dietLabel = document.getElementById('diet')
     .selectedOptions[0].textContent;
   const allergyNote = allergens.length
@@ -969,14 +1070,16 @@ async function startChat(announce) {
     dietLabel + ' · ' + document.getElementById('city').value +
     allergyNote + ' · Rs ' + document.getElementById('budget').value +
     ' - change';
-  if (announce) {
+  const profileSig = JSON.stringify(profile);
+  if (announce && profileSig !== lastProfileSig) {
     addMsg('Profile updated! Tell me what you are craving.', 'genie', true);
   }
+  lastProfileSig = profileSig;
   renderChips(['Something light', 'Comfort food', 'Show my cart']);
   renderMoodChips();
   loadSamples();
 }
-document.getElementById('start').onclick = () => startChat(true);
+document.getElementById('start').onclick = () => startChat(true, true);
 document.getElementById('city').onchange = () => renderMoodChips();
 let profileSnapshot = null;
 function snapshotProfile() {
@@ -1006,7 +1109,7 @@ function setDiet(diet) {
     'active', diet === 'veg');
   document.getElementById('dietNonveg').classList.toggle(
     'active', diet === 'nonveg');
-  startChat(true);
+  startChat(true, false);
 }
 document.getElementById('diet').onchange = event => {
   document.getElementById('dietVeg').classList.toggle(
@@ -1020,8 +1123,8 @@ document.getElementById('profileToggle').onclick = () => {
   const card = document.getElementById('profileCard');
   card.classList.toggle('hidden');
   if (!card.classList.contains('hidden')) {
-    snapshotProfile();
-    card.scrollIntoView({behavior: 'smooth', block: 'start'});
+    snapshotProfile();  // open in place, no page jump
+    document.getElementById('diet').focus({preventScroll: true});
   }
 };
 try {
@@ -1115,7 +1218,15 @@ function isEcho(said) {
     return false;
   return ratio >= 0.85;
 }
-function micErrorMessage(error) {
+let lastMicError = {msg: '', at: 0};
+function showMicError(msg) {
+  // One denied-mic bubble only, never duplicated by two handlers.
+  const now = Date.now();
+  if (msg === lastMicError.msg && now - lastMicError.at < 4000) return;
+  lastMicError = {msg: msg, at: now};
+  addMsg(msg, 'genie');
+}
+function micErrorMessage(error, mode) {
   const map = {
     'not-allowed': 'Mic permission denied. Allow microphone access in the browser address bar, then tap Talk live again.',
     'service-not-allowed': 'Mic service blocked here. Allow microphone access, or use Chrome/Edge, then tap Talk live again.',
@@ -1125,9 +1236,11 @@ function micErrorMessage(error) {
     'aborted': 'Listening stopped. Tap Talk live to start again.',
     'language-not-supported': 'Voice language not supported here. Try Chrome, or type instead.'
   };
-  return map[error] || ('Mic problem (' + error + '). Tap Talk live again, or type instead.');
+  const msg = map[error] ||
+    ('Mic problem (' + error + '). Tap Talk live again, or type instead.');
+  return mode === 'dictate' ? msg.replace(/Talk live/g, 'Dictate') : msg;
 }
-async function ensureMicPermission() {
+async function ensureMicPermission(mode) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     return true;  // Recognition itself will surface permission errors.
   }
@@ -1138,9 +1251,9 @@ async function ensureMicPermission() {
   } catch (err) {
     const name = err && err.name;
     const msg = name === 'NotFoundError' || name === 'DevicesNotFoundError'
-      ? micErrorMessage('audio-capture') : micErrorMessage('not-allowed');
-    addMsg(msg, 'genie');
-    setLiveStatus(msg, '');
+      ? micErrorMessage('audio-capture', mode)
+      : micErrorMessage('not-allowed', mode);
+    showMicError(msg);
     return false;
   }
 }
@@ -1240,8 +1353,11 @@ function listenAgain() {
       } else if (event.error === 'aborted') {
         if (!thinking) scheduleListen(250);
       } else {
-        setLiveStatus(micErrorMessage(event.error), '');
-        addMsg(micErrorMessage(event.error), 'genie');
+        // Denied/blocked mic: live ends, bar/dot/Stop disappear,
+        // one explanation bubble, no reopen loop.
+        const msg = micErrorMessage(event.error);
+        stopLive();
+        showMicError(msg);
       }
     };
     recognition.onend = () => {
@@ -1283,15 +1399,16 @@ async function startLive() {
     return;
   }
   if (oneShot) { try { oneShot.abort(); } catch (err) {} oneShot = null; }
+  // Permission first: a denied mic never opens the live bar, so no
+  // green dot or Stop button appears for a call that never started.
+  if (!(await ensureMicPermission('live'))) return;
   liveMode = true;
   noSpeechStreak = 0;
   liveBar.className = 'open';
   syncLiveSpace();
   setTalkActive(true);
   liveBar.scrollIntoView({behavior: 'smooth', block: 'start'});
-  setLiveStatus('Checking microphone permission…', '');
-  if (!(await ensureMicPermission())) { stopLive(); liveBar.className = 'open'; syncLiveSpace(); return; }
-  if (liveMode) listenAgain();
+  listenAgain();
 }
 document.getElementById('liveTalk').onclick = startLive;
 // One-shot voice input: interim partials are captions only and must
@@ -1316,7 +1433,7 @@ if (Recognition) {
       setCaption('');
       return;
     }
-    if (!(await ensureMicPermission())) return;
+    if (!(await ensureMicPermission('dictate'))) return;
     const once = new Recognition();
     oneShot = once;
     once.lang = 'en-IN';
@@ -1350,11 +1467,11 @@ if (Recognition) {
       const wasStopped = oneShot !== once;
       done(); setCaption('');
       if (!wasStopped && event.error !== 'aborted')
-        addMsg(micErrorMessage(event.error), 'genie');
+        showMicError(micErrorMessage(event.error, 'dictate'));
     };
     once.onend = done;
     try { once.start(); }
-    catch (err) { done(); addMsg(micErrorMessage('aborted'), 'genie'); }
+    catch (err) { done(); showMicError(micErrorMessage('aborted', 'dictate')); }
   };
 }
 </script>
