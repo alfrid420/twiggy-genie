@@ -188,6 +188,29 @@ def _normalise_text(message):
     return " ".join(text.split())
 
 
+def _is_cart_intent(text):
+    """Cart questions win over mood/LLM clarifying, incl. voice
+    mishearing "cart" as "card" in possessive cart phrases."""
+    t = " " + str(text or "").strip().lower() + " "
+    t = t.replace(" what's ", " what is ").replace(" whats ", " what is ")
+    t = " ".join(t.split())
+    if re.search(r"\b(clear|empty|remove|delete)\b.*\b(cart|card)\b", t):
+        return False
+    patterns = [
+        r"(please )?(show|view|open|check|see|display)( me)?( my| the)? (cart|card)( please)?",
+        r"(can|could|will) you (show|open|check)( me)?( my| the)? (cart|card)( please)?",
+        r"(my|the) (cart|card)( please)?",
+        r"(cart|card)",
+        r"(tell me )?what (is|are)( in)?( my| the)? (cart|card)( please)?",
+        r"what have i added( so far)?",
+        r"what did i add",
+        r"(items|contents) in( my| the)? (cart|card)",
+        r"how much is( in)?( my| the)? (cart|card)",
+        r"cart contents|contents of( my| the)? cart",
+    ]
+    return any(re.fullmatch(pat, t) for pat in patterns)
+
+
 class Genie:
     """One chat brain over a TwiggyStore; per-user session state in memory."""
 
@@ -202,7 +225,7 @@ class Genie:
         self._brain = {
             "configured": llm_client is not None,
             "last_status": "not_tried" if llm_client else "not_configured",
-            "last_error_category": None,
+            "last_error_category": None, "last_http_status": None,
             "successes": 0, "failures": 0,
             "last_success_at": None, "last_failure_at": None,
         }
@@ -214,6 +237,8 @@ class Genie:
             "pending_preview": None, "pending_add": None,
             "pending_choice": False,
             "last_order_id": None, "history": [],
+            "last_clarifying_question": None,
+            "last_clarifying_topic": None,
             "preferences": {"spice": None, "favourites": [], "dislikes": []},
         })
 
@@ -230,13 +255,20 @@ class Genie:
             mode = "llm_unverified"
         brain["mode"] = mode
         brain["degraded"] = mode == "llm_degraded"
+        # Diagnosis without secrets: exact model + last HTTP status.
+        brain["model"] = getattr(self.llm_client, "model", None)
+        client_status = getattr(self.llm_client, "last_http_status", None)
+        if client_status is not None:
+            brain["last_http_status"] = client_status
         return brain
 
     @staticmethod
     def _llm_error_category(exc):
         if isinstance(exc, urllib.error.HTTPError):
-            if exc.code in (401, 403):
+            if exc.code == 401:
                 return "auth"
+            if exc.code == 403:
+                return "forbidden"  # e.g. Cloudflare/WAF block
             if exc.code == 429:
                 return "rate_limited"
             if exc.code >= 500:
@@ -887,6 +919,35 @@ class Genie:
             clarifying_question=(action == "clarify"))
 
     def _record(self, session, message, result):
+        # Never repeat the same clarifying loop: track the last
+        # question/topic, ask differently once, and offer chips.
+        if result.get("clarifying_question") or \
+                result.get("action") == "clarifying":
+            reply = str(result.get("reply", ""))
+            low = reply.lower()
+            if any(w in low for w in ("mood", "cuisine", "dish", "city",
+                                      "craving", "feel like")):
+                topic = "mood"
+            elif "which dish" in low or "pick one" in low:
+                topic = "dish"
+            elif "which restaurant" in low or "menu" in low:
+                topic = "restaurant"
+            else:
+                topic = "general"
+            question = " ".join(low.split())[:240]
+            if session.get("last_clarifying_topic") == topic and \
+                    session.get("last_clarifying_question"):
+                result["reply"] = (
+                    "Let me ask differently: tap a chip below, or tell "
+                    "me one dish or cuisine and a budget - for example "
+                    "'biryani under 300'. I can also show your cart.")
+                result["suggestions"] = [
+                    "Something light", "Biryani under 300", "Show my cart"]
+            session["last_clarifying_question"] = question
+            session["last_clarifying_topic"] = topic
+        else:
+            session["last_clarifying_question"] = None
+            session["last_clarifying_topic"] = None
         session["history"].append({
             "user": str(message)[:300],
             "genie": str(result.get("reply", ""))[:300]})
@@ -931,11 +992,10 @@ class Genie:
                     or text in CANCEL_WORDS
                     or text.startswith(("confirm ", "track"))
                     or text in ("preview", "checkout", "preview my order",
-                                "cart", "view cart", "show cart", "my cart",
-                                "show my cart", "status", "help",
+                                "status", "help",
                                 "place order now", "order now",
                                 "place it now")
-                    or "status" in text
+                    or "status" in text or _is_cart_intent(text)
                     or self._parse_quantity(text) >= 5)
             if not keep:
                 session["pending_preview"] = None
@@ -948,8 +1008,8 @@ class Genie:
         explicit = (
             not text or text in CONFIRM_WORDS or text in CANCEL_WORDS
             or text.startswith(("confirm ", "add ", "menu"))
-            or text in ("preview", "checkout", "cart", "view cart",
-                        "show cart", "my cart", "clear cart", "empty cart",
+            or _is_cart_intent(text)
+            or text in ("preview", "checkout", "clear cart", "empty cart",
                         "status", "help", "hi", "hello", "hey",
                         "confirm budget", "confirm order budget",
                         "replace cart", "cheaper options",
@@ -976,9 +1036,12 @@ class Genie:
             # but never silently either (Tina R2-1): log the category,
             # flip health to degraded, and tell the user in the reply.
             category = self._llm_error_category(exc)
-            self._brain.update(last_status="failed",
-                               last_error_category=category,
-                               last_failure_at=int(time.time()))
+            self._brain.update(
+                last_status="failed", last_error_category=category,
+                last_http_status=getattr(
+                    exc, "code",
+                    getattr(self.llm_client, "last_http_status", None)),
+                last_failure_at=int(time.time()))
             self._brain["failures"] += 1
             logger.warning("Genie LLM failed (%s); deterministic fallback",
                            category)
@@ -989,8 +1052,11 @@ class Genie:
                                + "\n(Note: my smart brain is unavailable "
                                  "right now, so I used my basic rules.)")
             return self._record(session, message, result)
-        self._brain.update(last_status="ok", last_error_category=None,
-                           last_success_at=int(time.time()))
+        self._brain.update(
+            last_status="ok", last_error_category=None,
+            last_http_status=getattr(
+                self.llm_client, "last_http_status", None) or 200,
+            last_success_at=int(time.time()))
         self._brain["successes"] += 1
         result["genie_brain"] = "llm"
         return self._record(session, message, result)
@@ -1196,8 +1262,8 @@ class Genie:
                          "this order, or 'cancel'.")
             return self._reply("\n".join(lines), "preview", preview=preview)
 
-        if text in ("cart", "view cart", "show cart", "my cart",
-                    "show my cart"):
+        if _is_cart_intent(text):
+            # Actual contents/empty, always - never a mood question.
             cart = self.store.view_cart(user_id)
             return self._reply(self._cart_text(cart), "cart", cart=cart)
 
@@ -1268,12 +1334,15 @@ class Genie:
                     f"so it cannot take orders. I can find an open place "
                     f"instead - tell me a cuisine or city.",
                     "closed_restaurant", menu=menu, dishes=dishes)
-            lines = [f"Menu at {restaurant['name']}, "
-                     f"filtered for your profile:"]
-            lines.extend(self._dish_lines(dishes))
-            lines.append("Reply 'add 1' to add one.")
-            return self._reply("\n".join(lines), "menu", menu=menu,
-                               dishes=dishes)
+            if dishes:
+                reply = (f"Menu at {restaurant['name']} - "
+                         f"{len(dishes)} safe dishes below, filtered "
+                         "for your profile. Tap Add on any dish.")
+            else:
+                reply = (f"Menu at {restaurant['name']} has no dishes "
+                         "that are safe for your profile right now. "
+                         "Try another restaurant or cuisine.")
+            return self._reply(reply, "menu", menu=menu, dishes=dishes)
 
         if text != "add something spicy" and (
                 text.startswith("add ") or re.search(

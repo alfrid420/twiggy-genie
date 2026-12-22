@@ -70,7 +70,20 @@ GENIE_PAGE = """<!DOCTYPE html>
   #profileToggle { background: var(--surface); color: var(--ink);
                    border: 1px solid var(--line); border-radius: 999px;
                    padding: 11px 16px; font-size: 14px; font-weight: 500; }
-  .samplesTitle { margin: 24px 0 12px; font-size: 18px; font-weight: 700; }
+  .menuSection { border-left: 4px solid var(--accent); }
+  .samplesTitle { margin: 24px 0 12px; font-size: 18px; font-weight: 700;
+                  border-left: 4px solid var(--accent); padding-left: 10px; }
+  .dish, .rest { transition: transform .15s ease, box-shadow .15s ease; }
+  .dish:hover, .rest:hover { transform: translateY(-2px);
+                             box-shadow: 0 6px 18px rgba(28,28,28,.12); }
+  .rating { display: inline-block; background: #24963f; color: #fff;
+            border-radius: 6px; padding: 2px 7px; font-size: 12px;
+            font-weight: 700; margin-left: 8px; vertical-align: 2px; }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 3px solid rgba(226,55,68,.4); outline-offset: 2px; }
+  #composer { box-shadow: 0 -4px 18px rgba(28,28,28,.07); }
+  .liveDot { width: 10px; height: 10px; border-radius: 50%; flex: none;
+             background: #4ade80; animation: blink 1.2s infinite; }
   #samples { display: grid; gap: 14px;
              grid-template-columns: repeat(auto-fill,minmax(200px,1fr)); }
   #samples:empty { display: none; }
@@ -106,9 +119,9 @@ GENIE_PAGE = """<!DOCTYPE html>
                  border: 1px solid var(--line); border-radius: var(--radius);
                  padding: 12px; box-shadow: var(--shadow); }
   .dish h3, .rest h3 { margin: 10px 0 4px; font-size: 16px; line-height: 1.35; }
-  .dish img, .rest img { width: 100%; height: 140px; object-fit: cover;
+  .dish img, .rest img { width: 100%; height: 164px; object-fit: cover;
                          border-radius: 8px; display: block; background: #eeeeee; }
-  .imgfallback { width: 100%; height: 140px; border-radius: 8px;
+  .imgfallback { width: 100%; height: 164px; border-radius: 8px;
                  display: grid; place-items: center; font-size: 36px;
                  font-weight: 800; color: var(--muted); background: #f0f0f0; }
   .meta { color: var(--muted); font-size: 13px; line-height: 1.55; }
@@ -173,6 +186,8 @@ GENIE_PAGE = """<!DOCTYPE html>
   #liveBar button { background: var(--accent); border-color: var(--accent);
                     border-radius: 999px; padding: 12px 26px; font-size: 16px;
                     font-weight: 700; min-width: 96px; min-height: 48px; }
+  #log { transition: padding-top .2s ease; }
+  .cards, .card, .msg, .menuSection { scroll-margin-top: 96px; }
   #liveCaption { color: #cfcfcf; font-weight: 400; font-style: italic;
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                  max-width: 42%; }
@@ -250,7 +265,7 @@ GENIE_PAGE = """<!DOCTYPE html>
 
   <div id="connecting">Connecting to Genie…</div>
   <section id="chatCard">
-    <div id="liveBar"><span id="liveStatus">Listening</span>
+    <div id="liveBar"><span class="liveDot" aria-hidden="true"></span><span id="liveStatus">Listening</span>
       <span id="liveCaption" aria-live="polite"></span>
       <span style="flex:1"></span>
       <button id="liveStop" aria-label="Stop live voice">Stop</button></div>
@@ -272,6 +287,49 @@ GENIE_PAGE = """<!DOCTYPE html>
 
 <script>
 let token = null;
+let reissuingToken = null;
+function currentProfile() {
+  const budget = Number(document.getElementById('budget').value);
+  return {
+    diet: document.getElementById('diet').value,
+    city: document.getElementById('city').value,
+    allergens: document.getElementById('allergens').value
+      .split(',').map(s => s.trim()).filter(Boolean),
+    budget: Number.isFinite(budget) && budget >= 1 ? budget : 1000
+  };
+}
+async function reissueToken() {
+  // Redeploy/restart wipes in-memory tokens. Reissue silently with the
+  // same profile and retry once -- the user never sees raw auth errors.
+  if (reissuingToken) return reissuingToken;
+  reissuingToken = (async () => {
+    try {
+      const res = await fetchRetry('/api/eval/token', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(currentProfile())
+      });
+      const data = await res.json();
+      if (!res.ok || !data.token) return false;
+      token = data.token;
+      return true;
+    } catch (err) { return false; }
+    finally { reissuingToken = null; }
+  })();
+  return reissuingToken;
+}
+async function authFetch(url, options, timeoutMs) {
+  const call = () => fetchRetry(url, {...(options || {}), headers: {
+    ...((options || {}).headers || {}),
+    'Authorization': 'Bearer ' + token}}, timeoutMs);
+  let res = await call();
+  if (res.status === 401 && await reissueToken()) res = await call();
+  return res;
+}
+function friendlyDetail(detail, fallback) {
+  if (!detail || /bearer|token|unauthori[sz]ed/i.test(String(detail)))
+    return fallback || 'Reconnecting to Genie - please try that again.';
+  return detail;
+}
 async function fetchRetry(url, options, timeoutMs) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -351,10 +409,12 @@ function dishCard(dish) {
     dish.name + ' (category photo)'));
   card.appendChild(vegBadge(dish));
   card.appendChild(el('h3', '', dish.name));
-  card.appendChild(el('div', 'meta',
+  const dishMeta = el('div', 'meta',
     (dish.restaurant_name || dish.restaurant_id) +
-    ' · ★ ' + dish.rating + ' · ' + dish.prep_minutes + ' min' +
-    (dish.spice_level >= 4 ? ' · Very spicy' : dish.spice_level >= 3 ? ' · Spicy' : '')));
+    ' · ' + dish.prep_minutes + ' min' +
+    (dish.spice_level >= 4 ? ' · Very spicy' : dish.spice_level >= 3 ? ' · Spicy' : ''));
+  dishMeta.appendChild(el('span', 'rating', '★ ' + dish.rating));
+  card.appendChild(dishMeta);
   if (dish.allergens && dish.allergens.length) {
     card.appendChild(el('div', 'meta', 'Contains: ' + dish.allergens.map(a => a.replace(/_/g, ' ')).join(', ')));
   }
@@ -382,11 +442,13 @@ function restaurantCard(rest) {
   card.appendChild(cardImage(rest.image_url,
     rest.cuisine + ' food (category photo)'));
   card.appendChild(el('h3', '', rest.name));
-  card.appendChild(el('div', 'meta',
-    rest.cuisine + ' · ★ ' + rest.rating +
+  const restMeta = el('div', 'meta',
+    rest.cuisine +
     (rest.eta_minutes ? ' · about ' + rest.eta_minutes + ' min' : '') +
     (rest.cheapest_matching_dish_price
-      ? ' · dishes from Rs ' + rest.cheapest_matching_dish_price : '')));
+      ? ' · dishes from Rs ' + rest.cheapest_matching_dish_price : ''));
+  restMeta.appendChild(el('span', 'rating', '★ ' + rest.rating));
+  card.appendChild(restMeta);
   const row = el('div', 'addrow');
   row.appendChild(el('span', 'meta', rest.can_order ? 'Open now' : 'Closed'));
   const menu = el('button', 'ghost actionBtn', 'View menu');
@@ -394,7 +456,12 @@ function restaurantCard(rest) {
     menu.disabled = true;
     menu.textContent = 'Closed';
   } else {
-    menu.onclick = () => send('menu ' + rest.id, 'View menu at ' + rest.name);
+    menu.setAttribute('aria-expanded', 'false');
+    menu.onclick = () => {
+      menu.textContent = 'Opening menu…';
+      menu.setAttribute('aria-expanded', 'true');
+      send('menu ' + rest.id, 'View menu at ' + rest.name);
+    };
   }
   row.appendChild(menu);
   card.appendChild(row);
@@ -416,18 +483,40 @@ function renderCards(data, voiceTurn) {
   }
   const dishes = data.action === 'closed_restaurant' ? []
     : data.dishes || (data.menu && data.menu.dishes) || [];
+  let menuHead = null;
+  if (data.action === 'menu' || data.action === 'closed_restaurant') {
+    const rest = (data.menu && data.menu.restaurant) || {};
+    const head = el('section', 'card menuSection');
+    head.id = 'menuSection';
+    head.appendChild(el('strong', '',
+      'Menu' + (rest.name ? ' · ' + rest.name : '')));
+    head.appendChild(el('div', 'meta', dishes.length
+      ? dishes.length + ' safe dishes for your profile - tap Add.'
+      : 'No safe dishes here for your profile right now.'));
+    log.appendChild(head);
+    menuHead = head;
+  }
   if (dishes.length) {
     const grid = el('div', 'cards');
     const seenNames = new Set();
+    const seenPhotos = new Set();
     dishes.filter(d => {
       const key = d.name.split('(')[0].trim().toLowerCase();
-      if (seenNames.has(key)) return false;
+      const photo = String(d.image_url || '').split('?')[0];
+      if (seenNames.has(key) || (photo && seenPhotos.has(photo)))
+        return false;  // no duplicate dish, no repeated photo
       seenNames.add(key);
+      if (photo) seenPhotos.add(photo);
       return true;
     }).slice(0, voiceTurn ? 3 : 6).forEach(d => grid.appendChild(dishCard(d)));
     log.appendChild(grid);
   }
-  scrollDown();
+  if (data.action === 'menu' || data.action === 'closed_restaurant') {
+    if (menuHead) menuHead.scrollIntoView({behavior: 'smooth',
+                                           block: 'start'});
+  } else {
+    scrollDown();
+  }
 }
 function syncCartSpace() {
   // B4: reserve page space equal to the fixed cart bar (+ composer), so
@@ -492,18 +581,17 @@ function renderCart(cart) {
 }
 async function cartQty(dishId, quantity, confirmBudget) {
   try {
-    const headers = {'Content-Type': 'application/json',
-                     'Authorization': 'Bearer ' + token};
+    const headers = {'Content-Type': 'application/json'};
     const res = quantity <= 0
-      ? await fetchRetry('/api/cart/items/' + dishId,
-                         {method: 'DELETE', headers})
-      : await fetchRetry('/api/cart/items/' + dishId, {
+      ? await authFetch('/api/cart/items/' + dishId,
+                        {method: 'DELETE', headers})
+      : await authFetch('/api/cart/items/' + dishId, {
           method: 'PATCH', headers,
           body: JSON.stringify({quantity: quantity,
                                 confirm_budget: !!confirmBudget})});
     const data = await res.json();
     if (!res.ok) {
-      const detail = data.detail || 'Could not update cart.';
+      const detail = friendlyDetail(data.detail, 'Could not update cart - please try again.');
       addMsg(detail, 'genie');
       if (/above your budget/i.test(detail) && !confirmBudget) {
         // Explicit budget confirmation at qty-change time (R2-4):
@@ -615,7 +703,15 @@ function voiceSummary(data) {
   if (data.action === 'search' || data.action === 'menu' ||
       data.action === 'closed_restaurant')
     return "Hmm, nothing safe turned up for that one. Want to try a different craving?";
-  if (data.cart && data.cart.items && data.cart.items.length)
+  if (data.action === 'cart') {
+    const count = (data.cart && data.cart.items || [])
+      .reduce((n, item) => n + (item.quantity || 1), 0);
+    return count
+      ? "Your cart has " + count + (count === 1 ? " item" : " items") +
+        ", shown on screen. Want me to preview the order?"
+      : "Your cart is empty right now. What are you craving?";
+  }
+  if (data.action === 'added')
     return "Added - nice choice. Want anything with it, or shall we preview the order?";
   const safe = String(data.reply || '')
     .replace(/[\\u{1F300}-\\u{1FAFF}\\u2600-\\u27BF]/gu, '')
@@ -672,15 +768,14 @@ async function send(message, displayText, voiceTurn) {
   addMsg(displayText || message, 'me');
   const typing = showTyping();
   try {
-    const res = await fetchRetry('/api/genie/chat', {
+    const res = await authFetch('/api/genie/chat', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json',
-                'Authorization': 'Bearer ' + token},
+      headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({message: message})
     });
     const data = await res.json();
     typing.remove();
-    addMsg(data.reply || data.detail || 'Something went wrong.', 'genie', !voiceTurn);
+    addMsg(data.reply || friendlyDetail(data.detail), 'genie', !voiceTurn);
     renderCards(data, voiceTurn || liveMode);
     if (data.cart) renderCart(data.cart);
     if (data.preview) renderPreview(data.preview);
@@ -706,12 +801,10 @@ let samplesSeq = 0;
 async function loadSamples() {
   const mySeq = ++samplesSeq;
   try {
-    const headers = {'Authorization': 'Bearer ' + token};
     // B6: safe picks must respect the profile budget.
     const budget = Number(document.getElementById('budget').value) || 0;
-    const search = await (await fetch(
-      '/api/restaurants/search?limit=5&max_dish_price=' + budget,
-      {headers})).json();
+    const search = await (await authFetch(
+      '/api/restaurants/search?limit=8&max_dish_price=' + budget)).json();
     if (mySeq !== samplesSeq) return;  // stale diet toggle result
     const box = document.getElementById('samples');
     box.replaceChildren();
@@ -719,15 +812,14 @@ async function loadSamples() {
     const usedPhotos = new Set();
     const usedNames = new Set();
     for (const rest of (search.restaurants || search || [])) {
-      if (shown >= 4) break;
-      const menu = await (await fetch(
-        '/api/restaurants/' + rest.id + '/menu?max_price=' + budget,
-        {headers})).json();
+      if (shown >= 6) break;
+      const menu = await (await authFetch(
+        '/api/restaurants/' + rest.id + '/menu?max_price=' + budget)).json();
       const withinBudget = (menu.dishes || [])
         .filter(dish => dish.price <= budget)
         .sort((a, b) => a.price - b.price);
       for (const dish of withinBudget) {
-        if (shown >= 4) break;
+        if (shown >= 6) break;
         const nameKey = dish.name.split('(')[0].trim().toLowerCase();
         if (usedPhotos.has(dish.image_url) || usedNames.has(nameKey)) continue;
         usedPhotos.add(dish.image_url);
@@ -773,20 +865,19 @@ async function startChat(announce) {
   try {
     if (token) {
       // Same user, same cart/orders: update profile in place.
-      const res = await fetchRetry('/api/profile', {
+      const res = await authFetch('/api/profile', {
         method: 'POST',
-        headers: {'Content-Type': 'application/json',
-                  'Authorization': 'Bearer ' + token},
+        headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(profile)
       });
-      if (!res.ok) { alert('Could not update profile'); return; }
+      if (!res.ok) { alert('Could not update profile - please try again.'); return; }
     } else {
       const res = await fetchRetry('/api/eval/token', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(profile)
       });
       const data = await res.json();
-      if (!res.ok) { alert(data.detail || 'Could not create profile'); return; }
+      if (!res.ok) { alert(friendlyDetail(data.detail, 'Could not create profile - please try again.')); return; }
       token = data.token;
     }
   } catch (err) {
@@ -885,7 +976,15 @@ function setLiveStatus(text, mode) {
 }
 function setCaption(text) {
   document.getElementById('liveCaption').textContent = text || '';
+  syncLiveSpace();
 }
+function syncLiveSpace() {
+  // Listening bar reserves space like the cart bar: sticky bar height
+  // becomes log padding, so cards/chips scroll clear, never covered.
+  const open = liveBar.className === 'open';
+  log.style.paddingTop = open ? (liveBar.offsetHeight + 16) + 'px' : '';
+}
+window.addEventListener('resize', syncLiveSpace);
 function setTalkActive(on) {
   ['liveTalk', 'heroTalk'].forEach(id => {
     const b = document.getElementById(id);
@@ -979,7 +1078,9 @@ function speak(text) {
   speechSynthesis.cancel();
   chunks.forEach((chunk, i) => {
     const utterance = new SpeechSynthesisUtterance(chunk);
-    utterance.lang = (voice && voice.lang) || 'en-IN';  // en-IN fallback utterance.rate = 1.0; utterance.pitch = 1.0;
+    utterance.lang = (voice && voice.lang) || 'en-IN';  // en-IN fallback
+    utterance.rate = 1.0;
+    utterance.pitch = 1.0;
     utterance.voice = voice;
     if (i === chunks.length - 1) {
       const done = () => {
@@ -1059,6 +1160,7 @@ function stopLive() {
   liveMode = false; speaking = false; thinking = false;
   utteranceSeq++;
   liveBar.className = '';
+  syncLiveSpace();
   setCaption('');
   avatar.className = 'logo';
   setTalkActive(false);
@@ -1085,10 +1187,11 @@ async function startLive() {
   liveMode = true;
   noSpeechStreak = 0;
   liveBar.className = 'open';
+  syncLiveSpace();
   setTalkActive(true);
   liveBar.scrollIntoView({behavior: 'smooth', block: 'start'});
   setLiveStatus('Checking microphone permission…', '');
-  if (!(await ensureMicPermission())) { stopLive(); liveBar.className = 'open'; return; }
+  if (!(await ensureMicPermission())) { stopLive(); liveBar.className = 'open'; syncLiveSpace(); return; }
   if (liveMode) listenAgain();
 }
 document.getElementById('liveTalk').onclick = startLive;

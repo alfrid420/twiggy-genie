@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.api import create_app
 from app.genie import Genie
-from app.llm import DEFAULT_MODEL, GroqClient
+from app.llm import DEFAULT_MODEL, USER_AGENT, GroqClient
 from app.store import TwiggyStore
 
 
@@ -228,6 +228,9 @@ class GroqClientTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(GroqClient.from_env())
 
+    def test_default_model_is_gpt_oss_20b(self):
+        self.assertEqual(DEFAULT_MODEL, "openai/gpt-oss-20b")
+
     def test_from_env_model_configurable(self):
         with mock.patch.dict(os.environ, {"GROQ_API_KEY": "test-key"},
                              clear=True):
@@ -258,6 +261,8 @@ class GroqClientTest(unittest.TestCase):
         def fake_opener(request, timeout=None):
             captured["url"] = request.full_url
             captured["auth"] = request.headers.get("Authorization")
+            captured["ua"] = request.headers.get("User-agent")
+            captured["accept"] = request.headers.get("Accept")
             captured["payload"] = json.loads(request.data.decode())
             return FakeResponse()
 
@@ -270,6 +275,33 @@ class GroqClientTest(unittest.TestCase):
         self.assertEqual(captured["payload"]["model"], DEFAULT_MODEL)
         self.assertEqual(captured["payload"]["response_format"],
                          {"type": "json_object"})
+        # Cloudflare can block the default Python-urllib UA.
+        self.assertEqual(captured["ua"], USER_AGENT)
+        self.assertNotIn("Python-urllib", captured["ua"])
+        self.assertEqual(captured["accept"], "application/json")
+        self.assertEqual(client.last_http_status, 200)
+
+    def test_http_error_status_in_health_never_key(self):
+        import io
+        import urllib.error
+
+        def blocked(request, timeout=None):
+            raise urllib.error.HTTPError(
+                request.full_url, 403, "Forbidden", {},
+                io.BytesIO(b"blocked"))
+
+        client = GroqClient("secret-test-key", opener=blocked)
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          city="Hyderabad", budget=1000)
+        genie = Genie(store, llm_client=client)
+        result = genie.handle("u", "I feel like something nice today")
+        self.assertEqual(result["genie_brain"], "llm_degraded")
+        brain = genie.brain_status()
+        self.assertEqual(brain["last_http_status"], 403)
+        self.assertEqual(brain["last_error_category"], "forbidden")
+        self.assertEqual(brain["model"], "openai/gpt-oss-20b")
+        self.assertNotIn("secret-test-key", str(brain))
 
 
 class GenieUiTest(unittest.TestCase):
@@ -310,6 +342,8 @@ class VoiceRecoveryUiTest(unittest.TestCase):
                        "setTalkActive", "aria-pressed",
                        "once.onerror", "interimResults = true", "liveCaption",
                        "Tap Talk while Genie speaks", "Listening",
+                       "syncLiveSpace", "scroll-margin-top: 96px",
+                       "Listening bar reserves space",
                        "Thinking", "Speaking - tap Talk"):
             self.assertIn(marker, page)
         self.assertNotIn("slice(0, 420)", page)
@@ -323,7 +357,11 @@ class VoiceRecoveryUiTest(unittest.TestCase):
                        "voiceTurn ? 3 : 6",
                        "feelingLine(lastSaid)", "natural|neural",
                        "Want me to add the first one",
-                       "slice(0, 2)"):
+                       "slice(0, 2)", "Your cart has ",
+                       "Your cart is empty right now",
+                       "utterance.rate = 1.0", "utterance.pitch = 1.0",
+                       "liveDot", "'rating'",
+                       "button:focus-visible"):
             self.assertIn(marker, page)
         self.assertNotIn("speak(data.reply)", page)
 
@@ -411,6 +449,79 @@ class StalePreviewChipsTest(unittest.TestCase):
         genie.handle("u", "add the first one")
         cart = genie.handle("u", "cart")
         self.assertIn("Preview my order", cart["suggestions"])
+
+
+class CartIntentPriorityTest(unittest.TestCase):
+    VARIANTS = ["what is in my cart", "what's in my cart?",
+                "show cart", "show my cart", "my cart", "cart",
+                "view cart", "open my cart", "check the cart please",
+                "what have I added", "what is in my card",
+                "show my card", "my card"]
+
+    def test_cart_variants_empty_never_mood_loop(self):
+        # Even with an LLM that would clarify about mood, cart wins.
+        fake = FakeLLM(*[{"action": "clarify",
+                           "reply": "What are you in the mood for?"}] * 20)
+        store, genie = make_genie(fake)
+        for phrase in self.VARIANTS:
+            result = genie.handle("u", phrase)
+            self.assertEqual(result["action"], "cart", phrase)
+            self.assertIn("empty", result["reply"].lower(), phrase)
+            self.assertNotIn("mood", result["reply"].lower(), phrase)
+        self.assertEqual(fake.calls, [])  # deterministic, LLM not asked
+
+    def test_cart_variants_show_actual_contents(self):
+        store, genie = make_genie(None)
+        genie.handle("u", "biryani under 300")
+        added = genie.handle("u", "add the first one")
+        self.assertEqual(added["action"], "added")
+        name = added["cart"]["items"][0]["name"]
+        for phrase in self.VARIANTS:
+            result = genie.handle("u", phrase)
+            self.assertEqual(result["action"], "cart", phrase)
+            self.assertIn(name, result["reply"], phrase)
+            self.assertTrue(result["cart"]["items"], phrase)
+
+    def test_clarifying_loop_asks_differently_with_chips(self):
+        fake = FakeLLM(
+            {"action": "clarify", "reply": "What are you in the mood for?"},
+            {"action": "clarify",
+             "reply": "Which cuisine or dish are you craving?"})
+        store, genie = make_genie(fake)
+        first = genie.handle("u", "hmm")
+        second = genie.handle("u", "not sure")
+        self.assertIn("mood", first["reply"].lower())
+        self.assertIn("ask differently", second["reply"].lower())
+        self.assertIn("Show my cart", second["suggestions"])
+        self.assertNotEqual(first["reply"], second["reply"])
+
+
+class ViewMenuVisibleTest(unittest.TestCase):
+    def test_menu_reply_short_with_dish_cards_payload(self):
+        store, genie = make_genie(None)
+        search = genie.handle("u", "biryani under 300")
+        rest = search["restaurants"][0]
+        result = genie.handle("u", "menu " + rest["id"])
+        self.assertEqual(result["action"], "menu")
+        self.assertIn("Menu at " + rest["name"], result["reply"])
+        self.assertIn("safe dishes below", result["reply"])
+        self.assertTrue(result["dishes"])
+        self.assertEqual(result["menu"]["restaurant"]["id"], rest["id"])
+
+
+class AuthRetryUiTest(unittest.TestCase):
+    def test_redeploy_token_reissue_retry_silent(self):
+        with TestClient(create_app(genie_llm_client=None)) as client:
+            page = client.get("/genie").text
+        for marker in ("async function reissueToken()",
+                       "async function authFetch(url, options, timeoutMs)",
+                       "res.status === 401 && await reissueToken()",
+                       "authFetch('/api/genie/chat'",
+                       "authFetch('/api/cart/items/'",
+                       "authFetch(",
+                       "friendlyDetail(data.detail)"):
+            self.assertIn(marker, page)
+        self.assertNotIn("data.reply || data.detail", page)
 
 
 class UiSyncTest(unittest.TestCase):
@@ -667,7 +778,7 @@ class MoodAndImagesTest(unittest.TestCase):
             for dish in result["dishes"]:
                 self.assertEqual(dish["veg_type"], "veg", (message, dish))
                 self.assertNotIn("peanut", dish["allergens"], (message, dish))
-                self.assertTrue(dish["image_url"].startswith("https://images.unsplash.com/"))
+                self.assertTrue(dish["image_url"].startswith("https://"))
         self.assertEqual(self.store.orders, {})  # mood never auto-orders
 
     def test_mood_reason_line_present(self):
@@ -688,7 +799,11 @@ class MoodAndImagesTest(unittest.TestCase):
         from app.images import dish_image_url, restaurant_image_url
         for dish in load_dishes():
             url = dish_image_url(dish)
-            self.assertTrue(url.startswith("https://images.unsplash.com/"))
+            self.assertTrue(url.startswith("https://"), dish)
+            # No raw fish/crab market or raw-ingredient photos.
+            self.assertNotIn("1615141982883", url)
+            self.assertNotIn("1540420773420", url)
+            self.assertNotIn("1505253758473", url)
         biryani = dish_image_url({"id": "D0001", "name": "Chicken Biryani"})
         self.assertTrue(any(photo in biryani for photo in (
             "1563379091339", "1596560548464", "1589302168068",
@@ -696,9 +811,21 @@ class MoodAndImagesTest(unittest.TestCase):
         # Photo variety: adjacent cards should not all repeat one image.
         from app.core import load_dishes as _load
         urls = [dish_image_url(d) for d in _load()[:200]]
-        self.assertGreater(len(set(urls)), 20)
+        self.assertGreater(len(set(urls)), 24)
         self.assertTrue(restaurant_image_url(
             {"cuisine": "Unknown Cuisine"}).startswith("https://"))
+        # Cooked seafood categories are distinct plates, not raw market.
+        crab = {dish_image_url({"id": f"D{i}", "name": "Crab Masala"})
+                for i in range(30)}
+        fish = {dish_image_url({"id": f"D{i}", "name": "Fish Fry"})
+                for i in range(30)}
+        prawn = {dish_image_url({"id": f"D{i}", "name": "Prawn Curry"})
+                 for i in range(30)}
+        self.assertTrue(any("Tamilnadu_Naddu" in u for u in crab))
+        self.assertTrue(any("Fried_Fish" in u or "Fish_Fry" in u
+                            for u in fish))
+        self.assertTrue(any("Prawn_Curry" in u or "Shrimp_curry" in u
+                            for u in prawn))
 
     def test_mood_synonyms(self):
         cases = {"i am sad": "comfort", "i'm tired": "comfort",
@@ -900,6 +1027,9 @@ class TinaBugFixTest(unittest.TestCase):
         self.assertIn("restaurantCard(r)", GENIE_PAGE)
         self.assertIn("'View menu'", GENIE_PAGE)
         self.assertIn("send('menu ' + rest.id, 'View menu at ' + rest.name)", GENIE_PAGE)
+        for marker in ("Opening menu", "menuSection", "menuHead.scrollIntoView",
+                       "safe dishes for your profile - tap Add"):
+            self.assertIn(marker, GENIE_PAGE)
         self.assertIn("menu.disabled = true", GENIE_PAGE)  # closed
         self.assertNotIn("} else if (data.restaurants", GENIE_PAGE)
 

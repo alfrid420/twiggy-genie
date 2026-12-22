@@ -1,76 +1,142 @@
-"""Category food photos for dish/restaurant cards.
+"""Cooked-food category photos for dish/restaurant cards.
 
-The dataset has no images, so dishes are mapped by keyword (then cuisine)
-to a curated set of 40 Unsplash photos, every URL verified reachable
-(200 image/jpeg) when built. Variants per category are picked by a
-stable hash of the dish id, with varied crops, so adjacent cards do
-not repeat the same photo. The UI hides a failed image gracefully
-behind a warm placeholder, so a blocked photo never breaks a card. These are CATEGORY visuals - appetising photos of that kind
-of food - not photos of the exact dish from that restaurant, and the UI
-says so. Every dish gets an image; there is always a fallback.
+The dataset has no images, so each base dish maps to a cooked, plated
+photo category (never raw fish/crab or raw ingredients), with several
+variants picked by a stable hash of base dish + dish id + restaurant,
+so adjacent cards do not repeat the same photo. Sources are curated
+Unsplash photos plus a few Wikimedia Commons cooked-dish photos
+(crab curry, fish fry, prawn curry, dosa, paneer butter masala),
+all verified reachable when added. These are CATEGORY visuals -
+appetising photos of that kind of cooked food - not photos of the
+exact dish from that restaurant, and the UI says so. Every dish gets
+an image; there is always a cooked fallback.
 """
 import hashlib
+import re
 
-# category -> photo ids (all verified 200 on images.unsplash.com)
+_WIKI = "https://upload.wikimedia.org/wikipedia/commons/"
+_COOKED_WIKI = {
+    "crab": _WIKI + "thumb/3/39/Tamilnadu_Naddu_Kolambhu.jpg/"
+                    "1280px-Tamilnadu_Naddu_Kolambhu.jpg",
+    "fish1": _WIKI + "thumb/7/77/Amritsari_Fried_Fish.JPG/"
+                     "1280px-Amritsari_Fried_Fish.JPG",
+    "fish2": _WIKI + "thumb/a/ae/Traditional_Fish_Fry.JPG/"
+                     "1280px-Traditional_Fish_Fry.JPG",
+    "prawn1": _WIKI + "thumb/3/3f/Bangladeshi_Prawn_Curry.jpg/"
+                      "500px-Bangladeshi_Prawn_Curry.jpg",
+    "prawn2": _WIKI + "4/4d/Shrimp_curry_on_plate.jpg",
+    "dosa1": _WIKI + "thumb/5/5b/Masaale_dose_Ananda_Bhavan_Lalbagh_"
+                     "bengaluru.jpg/1280px-Masaale_dose_Ananda_Bhavan_"
+                     "Lalbagh_bengaluru.jpg",
+    "dosa2": _WIKI + "thumb/4/49/Masala_Dosa_as_served_in_Tamil_Nadu%2C"
+                     "India.JPG/960px-Masala_Dosa_as_served_in_Tamil_"
+                     "Nadu%2CIndia.JPG",
+    "paneer": _WIKI + "thumb/9/9a/An_aesthetic_Panner_Butter_Masala.jpg/"
+                      "500px-An_aesthetic_Panner_Butter_Masala.jpg",
+}
+
+# category -> cooked photo ids/URLs (all verified reachable)
 _CATEGORY_PHOTOS = {
     "biryani": ["1563379091339-03b21ab4a4f8", "1596560548464-f010549b84d7",
                 "1589302168068-964664d93dc0", "1603133872878-684f208fb84b"],
+    "dosa": [_COOKED_WIKI["dosa1"], _COOKED_WIKI["dosa2"],
+             "1630383249896-424e482df921", "1589301760014-d929f3979dbc"],
     "south_indian": ["1630383249896-424e482df921",
                      "1589301760014-d929f3979dbc",
-                     "1567188040759-fb8a883dc6d8"],
+                     "1567188040759-fb8a883dc6d8", _COOKED_WIKI["dosa1"]],
     "pizza": ["1513104890138-7c749659a591", "1574071318508-1cdbab80d002",
               "1565299624946-b28f40a0ae38", "1593560708920-61dd98c46a4e"],
     "burger": ["1568901346375-23c9450c58cd", "1553979459-d2229ba7433b",
                "1571091718767-18b5b1457add"],
     "noodles": ["1585032226651-759b368d7246", "1552611052-33e04de081de",
                 "1569718212165-3a8278d5f624"],
+    "chinese": ["1585032226651-759b368d7246", "1569718212165-3a8278d5f624",
+                "1552611052-33e04de081de", "1603133872878-684f208fb84b"],
     "pasta": ["1621996346565-e3dbc646d9a9", "1473093295043-cdd812d0e601",
               "1551183053-bf91a1d81141"],
-    "sandwich": ["1528735602780-2552fd46c7af", "1509722747041-616f39b57569"],
-    "healthy": ["1512621776951-a57141f2eefd", "1546069901-ba9599a7e63c",
-                "1540420773420-3366772f4999"],
-    "soup": ["1547592166-23ac45744acd", "1546069901-ba9599a7e63c"],
+    "wrap": ["1528735602780-2552fd46c7af", "1509722747041-616f39b57569",
+             "1565299624946-b28f40a0ae38"],
+    # Prepared bowls only - no raw-ingredient flat-lays.
+    "healthy_cooked": ["1512621776951-a57141f2eefd",
+                       "1546069901-ba9599a7e63c",
+                       "1547592166-23ac45744acd",
+                       "1603133872878-684f208fb84b"],
+    "grilled": ["1546833999-b9f581a1996d", "1546069901-ba9599a7e63c",
+                "1512621776951-a57141f2eefd"],
+    "soup": ["1547592166-23ac45744acd", "1546069901-ba9599a7e63c",
+             "1512621776951-a57141f2eefd"],
     "shake": ["1577805947697-89e18249d767", "1579954115545-a95591f28bfc"],
     "dessert": ["1551024506-0bccd828d307", "1563805042-7684c019e1cb",
                 "1488477181946-6428a0291777", "1558961363-fa8fdf82db35"],
     "street": ["1601050690597-df0568f70950", "1567188040759-fb8a883dc6d8",
-               "1589301760014-d929f3979dbc"],
+               "1528735602780-2552fd46c7af", "1585937421612-70a008356fbe"],
     "curry": ["1585937421612-70a008356fbe", "1631452180519-c014fe946bc7",
-              "1565557623262-b51c2513a641", "1546833999-b9f581a1996d",
-              "1606491956689-2ea866880c84"],
-    "seafood": ["1606491956689-2ea866880c84", "1615141982883-c7ad0e69fd62"],
-    "rice": ["1603133872878-684f208fb84b", "1596560548464-f010549b84d7"],
-    "bread": ["1567188040759-fb8a883dc6d8", "1585937421612-70a008356fbe"],
-    "fallback": ["1505253758473-96b7015fcd40", "1585937421612-70a008356fbe",
-                 "1565557623262-b51c2513a641"],
+              "1565557623262-b51c2513a641", "1546833999-b9f581a1996d"],
+    "paneer": [_COOKED_WIKI["paneer"], "1585937421612-70a008356fbe",
+               "1631452180519-c014fe946bc7", "1565557623262-b51c2513a641"],
+    "chicken_curry": ["1585937421612-70a008356fbe",
+                      "1631452180519-c014fe946bc7",
+                      "1546833999-b9f581a1996d"],
+    # Cooked seafood only: crab curry / fish fry / prawn curry plates.
+    # The old raw-fish-market photo is deliberately gone.
+    "seafood_crab": [_COOKED_WIKI["crab"], "1606491956689-2ea866880c84",
+                     "1546833999-b9f581a1996d"],
+    "seafood_fish": [_COOKED_WIKI["fish1"], _COOKED_WIKI["fish2"],
+                     "1606491956689-2ea866880c84"],
+    "seafood_prawn": [_COOKED_WIKI["prawn1"], _COOKED_WIKI["prawn2"],
+                      "1606491956689-2ea866880c84"],
+    "rice": ["1603133872878-684f208fb84b", "1596560548464-f010549b84d7",
+             "1589302168068-964664d93dc0"],
+    "bread": ["1567188040759-fb8a883dc6d8", "1585937421612-70a008356fbe",
+              "1528735602780-2552fd46c7af"],
+    "fallback": ["1585937421612-70a008356fbe", "1565557623262-b51c2513a641",
+                 "1563379091339-03b21ab4a4f8", "1603133872878-684f208fb84b"],
 }
 
-# keyword in dish name -> category (first match wins, specific first)
+# keyword in dish name -> category (specific first, dataset dishes first)
 _KEYWORD_CATEGORY = [
-    ("biryani", "biryani"), ("dosa", "south_indian"),
-    ("idli", "south_indian"), ("uttapam", "south_indian"),
-    ("pizza", "pizza"), ("burger", "burger"),
-    ("noodle", "noodles"), ("hakka", "noodles"),
-    ("manchurian", "noodles"), ("fried rice", "rice"),
-    ("pasta", "pasta"), ("sandwich", "sandwich"),
-    ("salad", "healthy"), ("soup", "soup"),
-    ("shake", "shake"), ("smoothie", "shake"), ("juice", "shake"),
-    ("cake", "dessert"), ("brownie", "dessert"),
-    ("ice cream", "dessert"), ("gulab jamun", "dessert"),
-    ("dessert", "dessert"), ("samosa", "street"), ("chaat", "street"),
-    ("pav bhaji", "street"), ("vada pav", "street"),
-    ("paneer", "curry"), ("thali", "curry"), ("curry", "curry"),
-    ("dal", "curry"), ("chicken", "curry"), ("mutton", "curry"),
-    ("prawn", "seafood"), ("fish", "seafood"), ("seafood", "seafood"),
-    ("egg", "rice"), ("rice", "rice"), ("roti", "bread"),
-    ("naan", "bread"), ("paratha", "bread"),
+    ("crab", "seafood_crab"), ("fish fry", "seafood_fish"),
+    ("prawn", "seafood_prawn"), ("fish", "seafood_fish"),
+    ("seafood", "seafood_prawn"),
+    ("grilled chicken", "grilled"), ("kathi roll", "wrap"),
+    ("paneer tikka salad", "healthy_cooked"),
+    ("quinoa", "healthy_cooked"), ("millet", "healthy_cooked"),
+    ("sprouts", "healthy_cooked"), ("salad", "healthy_cooked"),
+    ("dosa", "dosa"), ("idli", "south_indian"),
+    ("uttapam", "south_indian"), ("upma", "south_indian"),
+    ("medu vada", "south_indian"),
+    ("biryani", "biryani"),
+    ("chilli paneer", "chinese"), ("manchurian", "chinese"),
+    ("kung pao", "chinese"), ("noodle", "noodles"),
+    ("hakka", "noodles"), ("fried rice", "rice"),
+    ("pav bhaji", "street"), ("bhel", "street"),
+    ("pani puri", "street"), ("vada pav", "street"),
+    ("dabeli", "street"), ("samosa", "street"), ("chaat", "street"),
+    ("peanut chikki", "dessert"), ("gulab jamun", "dessert"),
+    ("rasmalai", "dessert"), ("fruit custard", "dessert"),
+    ("brownie", "dessert"), ("cake", "dessert"),
+    ("ice cream", "dessert"), ("dessert", "dessert"),
+    ("paneer butter", "paneer"), ("kadai paneer", "paneer"),
+    ("paneer", "paneer"), ("dal makhani", "curry"),
+    ("chole", "curry"), ("butter chicken", "chicken_curry"),
+    ("chettinad chicken", "chicken_curry"),
+    ("rogan josh", "curry"), ("thali", "curry"),
+    ("aloo paratha", "bread"), ("paratha", "bread"),
+    ("naan", "bread"), ("roti", "bread"),
+    ("jeera rice", "rice"), ("lemon rice", "rice"),
+    ("pizza", "pizza"), ("burger", "burger"), ("pasta", "pasta"),
+    ("sandwich", "wrap"), ("soup", "soup"), ("shake", "shake"),
+    ("smoothie", "shake"), ("juice", "shake"),
+    ("chicken", "chicken_curry"), ("mutton", "curry"),
+    ("curry", "curry"), ("dal", "curry"), ("egg", "rice"),
+    ("rice", "rice"),
 ]
 
 _CUISINE_CATEGORY = {
     "biryani": "biryani", "south indian": "south_indian",
-    "north indian": "curry", "chinese": "noodles",
-    "healthy": "healthy", "street food": "street",
-    "seafood": "seafood", "desserts": "dessert",
+    "north indian": "curry", "chinese": "chinese",
+    "healthy": "healthy_cooked", "street food": "street",
+    "seafood": "seafood_prawn", "desserts": "dessert",
 }
 
 _CROPS = ["crop=entropy", "crop=top", "crop=bottom", "crop=left",
@@ -80,15 +146,18 @@ _CROPS = ["crop=entropy", "crop=top", "crop=bottom", "crop=left",
 def _pick(category, seed):
     photos = _CATEGORY_PHOTOS.get(category) or _CATEGORY_PHOTOS["fallback"]
     digest = int(hashlib.md5(str(seed).encode()).hexdigest(), 16)
-    photo_id = photos[digest % len(photos)]
+    photo = photos[digest % len(photos)]
+    if photo.startswith("https://"):
+        return photo
     crop = _CROPS[digest % len(_CROPS)]
     return ("https://images.unsplash.com/photo-{}"
-            "?auto=format&fit=crop&w=800&h=520&q=72&{}").format(photo_id, crop)
+            "?auto=format&fit=crop&w=800&h=520&q=72&{}").format(photo, crop)
 
 
 def dish_image_url(dish, cuisine=None):
-    """Appetising category photo for a dish. Always returns a URL."""
+    """Cooked category photo for a dish. Always returns a URL."""
     name = str(dish.get("name") or "").lower()
+    base = re.sub(r"\s*\(.*", "", name).strip()
     category = None
     for keyword, cat in _KEYWORD_CATEGORY:
         if keyword in name:
@@ -97,11 +166,14 @@ def dish_image_url(dish, cuisine=None):
     if category is None:
         category = _CUISINE_CATEGORY.get(
             str(cuisine or "").strip().lower(), "fallback")
-    return _pick(category, dish.get("id") or name)
+    seed = "{}|{}|{}".format(base, dish.get("id") or "",
+                             dish.get("restaurant_id") or "")
+    return _pick(category, seed)
 
 
 def restaurant_image_url(restaurant):
-    """Category photo for a restaurant, by cuisine."""
+    """Cooked category photo for a restaurant, by cuisine."""
     category = _CUISINE_CATEGORY.get(
         str(restaurant.get("cuisine") or "").strip().lower(), "fallback")
-    return _pick(category, restaurant.get("id") or restaurant.get("name"))
+    return _pick(category, "{}|{}".format(
+        restaurant.get("id") or "", restaurant.get("name") or ""))

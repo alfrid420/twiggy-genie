@@ -7,7 +7,7 @@ saved profile, with preview + explicit confirm before any order.
 
 Config from environment only:
 - GROQ_API_KEY  (secret; never in code/repo - set it in Render/host env)
-- GROQ_MODEL    (optional; default a fast free-tier Llama model)
+- GROQ_MODEL    (optional; default openai/gpt-oss-20b)
 
 No key -> from_env() returns None and Genie uses its deterministic parser,
 so tests/evals run offline and the app never breaks.
@@ -15,10 +15,15 @@ so tests/evals run offline and the app never breaks.
 
 import json
 import os
+import urllib.error
 import urllib.request
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-DEFAULT_MODEL = "llama-3.1-8b-instant"
+DEFAULT_MODEL = "openai/gpt-oss-20b"
+# A real User-Agent matters: the default Python-urllib UA can be
+# blocked by Cloudflare in front of the Groq API (403, zero app logs).
+USER_AGENT = ("TwiggyGenie/1.0 "
+              "(+https://github.com/alfrid420/twiggy-genie)")
 
 
 class GroqClient:
@@ -33,6 +38,7 @@ class GroqClient:
         self.model = model or DEFAULT_MODEL
         self.opener = opener or urllib.request.urlopen
         self.timeout = timeout
+        self.last_http_status = None  # status only, never the key
 
     @classmethod
     def from_env(cls):
@@ -52,9 +58,20 @@ class GroqClient:
         request = urllib.request.Request(
             GROQ_URL, data=payload, method="POST",
             headers={"Content-Type": "application/json",
+                     "Accept": "application/json",
+                     "User-Agent": USER_AGENT,
                      "Authorization": f"Bearer {self.api_key}"})
-        with self.opener(request, timeout=self.timeout) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        try:
+            with self.opener(request, timeout=self.timeout) as response:
+                self.last_http_status = (
+                    getattr(response, "status", None)
+                    or (response.getcode()
+                        if hasattr(response, "getcode") else None)
+                    or 200)
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            self.last_http_status = exc.code
+            raise
         content = data["choices"][0]["message"]["content"]
         parsed = json.loads(content)
         if not isinstance(parsed, dict):

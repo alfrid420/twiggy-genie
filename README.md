@@ -38,8 +38,9 @@ surface enforces the exact same rules.
 
 ## Honest limitations
 
-- Genie has two brains, one rule set. With `GROQ_API_KEY` set, a Groq
-  Llama model (`GROQ_MODEL`, default `llama-3.1-8b-instant`) understands
+- Genie has two brains, one rule set. With `GROQ_API_KEY` set, a Groq-hosted
+  model (`GROQ_MODEL`, default `openai/gpt-oss-20b`; Judge sets the
+  same value in the Render environment) understands
   natural phrasing and follow-ups and proposes a structured intent.
   Code executes it: profile clamp (chat/LLM can only narrow diet and
   allergens), suggested-dish-only adds, budget/closed checks, and
