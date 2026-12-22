@@ -634,7 +634,11 @@ class Genie:
             or text in ("preview", "checkout", "cart", "view cart",
                         "show cart", "my cart", "clear cart", "empty cart",
                         "status", "help", "hi", "hello", "hey",
-                        "confirm budget", "replace cart")
+                        "confirm budget", "confirm order budget",
+                        "replace cart", "cheaper options",
+                        "something spicy", "show my cart",
+                        "preview my order", "track my order",
+                        "add something sweet", "something sweet")
             or "status" in text or text.startswith("track")
             or contains_prompt_injection(text)[0]
             or self._conflict(text, profile) is not None
@@ -675,8 +679,12 @@ class Genie:
                                "cancelled", cart=self.store.view_cart(user_id))
 
         # Explicit budget / replace confirmations for a blocked add.
+        # A live preview takes priority: after preview, "confirm budget"
+        # (and the UI button's "confirm order budget") places the order
+        # below - it must never re-add the dish.
         if text in ("confirm budget", "yes budget", "confirm the budget") \
-                and session["pending_add"]:
+                and session["pending_add"] \
+                and not session["pending_preview"]:
             pending = session["pending_add"]
             return self._add(user_id, pending["dish_id"], pending["quantity"],
                              confirm_budget=True,
@@ -707,7 +715,7 @@ class Genie:
                 return self._reply(
                     f"The total {_money(preview['total'])} is above your "
                     f"budget {_money(preview['budget'])}. Reply "
-                    f"'confirm budget' to place it anyway, or 'cancel'.",
+                    f"'confirm order budget' to place it anyway, or 'cancel'.",
                     "budget_blocked", preview=preview)
             try:
                 order = self.store.place_order(
@@ -730,8 +738,21 @@ class Genie:
                 f"{_money(order['total'])}.{eta} Reply 'status' any time.",
                 "order_placed", order=order)
 
+        # Suggestion-chip / typed shortcuts with session context.
+        if text == "cheaper options":
+            last = session["last_dishes"]
+            cap = min((d["price"] for d in last), default=300)
+            return self._search(user_id, profile, text,
+                                params={"budget": max(120, int(cap * 0.9))})
+        if text == "something spicy":
+            return self._search(user_id, profile, text,
+                                params={"spicy": True})
+        if text in ("add something sweet", "something sweet"):
+            return self._search(user_id, profile, text,
+                                params={"cuisine": "Desserts"})
         if text in ("preview", "checkout", "check out", "show preview",
-                    "order summary", "place order preview"):
+                    "order summary", "place order preview",
+                    "preview my order"):
             try:
                 preview = self.store.preview_order(user_id)
             except StoreError as exc:
@@ -739,6 +760,7 @@ class Genie:
                                    "preview_blocked",
                                    cart=self.store.view_cart(user_id))
             session["pending_preview"] = preview
+            session["pending_add"] = None
             lines = [f"Preview from {preview['restaurant_name']} "
                      f"({preview['restaurant_id']}):"]
             for item in preview["items"]:
@@ -752,11 +774,13 @@ class Genie:
                 lines.append(f"ETA about {preview['eta_minutes']} minutes.")
             if preview["budget_warning"]:
                 lines.append("Budget note: " + preview["budget_warning"])
+            lines.append("Pay on delivery (demo, no real payment).")
             lines.append("Nothing is ordered yet. Reply 'confirm' to place "
                          "this order, or 'cancel'.")
             return self._reply("\n".join(lines), "preview", preview=preview)
 
-        if text in ("cart", "view cart", "show cart", "my cart"):
+        if text in ("cart", "view cart", "show cart", "my cart",
+                    "show my cart"):
             cart = self.store.view_cart(user_id)
             return self._reply(self._cart_text(cart), "cart", cart=cart)
 
@@ -775,6 +799,12 @@ class Genie:
                                    "order something first.",
                                    "clarifying", clarifying_question=True)
             try:
+                # Demo lifecycle: each status refresh advances one step
+                # so tracking visibly progresses to delivered.
+                current = self.store.get_order_status(user_id, order_id)
+                if current["status"] != "delivered" and (
+                        text.startswith("track") or "refresh" in text):
+                    self.store.advance_order(user_id, order_id)
                 status = self.store.get_order_status(user_id, order_id)
             except StoreError as exc:
                 return self._reply(str(exc), "status_blocked")

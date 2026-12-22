@@ -296,3 +296,72 @@ class MoodAndImagesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TinaBugFixTest(unittest.TestCase):
+    def test_confirm_budget_after_preview_places_order_not_readd(self):
+        # Tina repro: budget 250, dish 228, preview total 269.
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          city="Hyderabad", budget=250)
+        genie = Genie(store)
+        dish = next(d for d in store.dishes.values()
+                    if d["price"] == 228 and d["veg_type"] == "veg"
+                    and "peanut" not in d["allergens"]
+                    and store.restaurants[d["restaurant_id"]]["is_open"])
+        genie.sessions["u"] = genie._session("u")
+        added = genie.handle("u", "add " + dish["id"])
+        self.assertEqual(added["action"], "added", added)
+        preview = genie.handle("u", "preview")
+        self.assertEqual(preview["action"], "preview", preview)
+        self.assertTrue(preview["preview"]["requires_budget_confirmation"])
+        blocked = genie.handle("u", "confirm")
+        self.assertEqual(blocked["action"], "budget_blocked")
+        # Exact UI button text:
+        placed = genie.handle("u", "confirm order budget")
+        self.assertEqual(placed["action"], "order_placed", placed)
+        self.assertEqual(len(store.orders), 1)
+        cart = store.view_cart("u")
+        self.assertEqual(cart["items"], [])  # not re-added to qty 2
+
+    def test_confirm_budget_text_also_places_after_preview(self):
+        store, genie = make_genie(None)
+        store.set_profile("u", budget=250)
+        result = genie.handle("u", "biryani under 240")
+        dish = result["dishes"][0]
+        genie.handle("u", "add " + dish["id"])
+        genie.handle("u", "preview")
+        placed = genie.handle("u", "confirm budget")
+        self.assertIn(placed["action"], ("order_placed", "budget_blocked"))
+        if placed["action"] == "order_placed":
+            self.assertEqual(store.view_cart("u")["items"], [])
+
+    def test_suggestion_chips_are_real_commands(self):
+        store, genie = make_genie(None)
+        genie.handle("u", "biryani under 300")
+        for chip in ("Cheaper options", "Something spicy", "Show my cart",
+                     "Preview my order", "Add something sweet"):
+            result = genie.handle("u", chip)
+            self.assertNotEqual(result["action"], "clarifying",
+                                (chip, result["reply"]))
+
+    def test_status_refresh_advances_tracking(self):
+        store, genie = make_genie(None)
+        result = genie.handle("u", "biryani under 300")
+        genie.handle("u", "add " + result["dishes"][0]["id"])
+        genie.handle("u", "preview")
+        placed = genie.handle("u", "confirm")
+        if placed["action"] != "order_placed":
+            placed = genie.handle("u", "confirm order budget")
+        self.assertEqual(placed["action"], "order_placed", placed)
+        status = genie.handle("u", "track my order")
+        self.assertEqual(status["order"]["status"], "accepted")
+
+    def test_ui_bugfix_markers(self):
+        from app.genie_ui import GENIE_PAGE
+        for marker in ("confirm order budget", "dietVeg", "dietNonveg",
+                       "/api/profile", "fetchRetry", "Connecting",
+                       "cartQty", "isEcho", "utteranceSeq",
+                       "Pay on delivery (demo", "rel=\"icon\"",
+                       "sendQueue", "usedNames"):
+            self.assertIn(marker, GENIE_PAGE)

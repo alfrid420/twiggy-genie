@@ -14,6 +14,7 @@ GENIE_PAGE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Twiggy Genie</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2224%22 fill=%22%23ea580c%22/><text x=%2250%22 y=%2268%22 font-size=%2254%22 text-anchor=%22middle%22>G</text></svg>">
 <style>
   * { box-sizing: border-box; }
   body { font-family: system-ui, -apple-system, sans-serif; margin: 0;
@@ -121,6 +122,20 @@ GENIE_PAGE = """<!DOCTYPE html>
                  font-weight: 700; color: #9a3412;
                  background: linear-gradient(135deg,#ffedd5,#fdba74); }
   @media (max-width: 640px) { #composer #liveTalk { display: none; } }
+  .dietBtn { background: rgba(255,255,255,.16); color: #fff;
+             border: 1px solid rgba(255,255,255,.55); padding: 10px 14px;
+             font-size: 14px; backdrop-filter: blur(4px); }
+  #dietVeg { border-radius: 999px 0 0 999px; }
+  #dietNonveg { border-radius: 0 999px 999px 0; border-left: 0; }
+  .dietBtn.active { background: #fff; color: #9a3412; font-weight: 700; }
+  .qtyBtn { padding: 2px 10px; font-size: 15px; border-radius: 999px;
+            background: #374151; }
+  .cartRow { display: flex; align-items: center; gap: 8px; }
+  .cartRow .grow { flex: 1; }
+  #connecting { display: none; text-align: center; color: #9a3412;
+                font-weight: 600; padding: 8px; }
+  body.connecting #connecting { display: block; }
+  body.connecting button { opacity: .55; }
   #hero { position: relative; border-radius: 22px; overflow: hidden;
           margin-bottom: 14px; color: #fff;
           box-shadow: 0 14px 40px rgba(154,52,18,.28); }
@@ -177,6 +192,9 @@ GENIE_PAGE = """<!DOCTYPE html>
       <div id="moodChips"></div>
       <div class="actions">
         <button id="heroTalk" title="Talk live with Genie">🎙 Talk live</button>
+        <span id="dietToggle" role="group" aria-label="Diet">
+          <button id="dietVeg" class="dietBtn active">🟢 Veg</button><button
+            id="dietNonveg" class="dietBtn">🔴 Non-veg</button></span>
         <button id="profileToggle">👤 Vegetarian · Hyderabad · no peanut · Rs 1000 - change</button>
       </div>
       <p class="samplesTitle">Safe picks for you right now</p>
@@ -211,6 +229,7 @@ GENIE_PAGE = """<!DOCTYPE html>
     <p><button id="start">Use this profile</button></p>
   </section>
 
+  <div id="connecting">Connecting to Genie…</div>
   <section id="chatCard">
     <div id="liveBar"><span id="liveStatus">🎙 Listening…</span>
       <span style="flex:1"></span>
@@ -232,6 +251,19 @@ GENIE_PAGE = """<!DOCTYPE html>
 
 <script>
 let token = null;
+async function fetchRetry(url, options, timeoutMs) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs || 20000);
+      const res = await fetch(url, {...options, signal: controller.signal});
+      clearTimeout(timer);
+      return res;
+    } catch (err) {
+      if (attempt === 1) throw err;
+    }
+  }
+}
 const log = document.getElementById('log');
 const chipsBox = document.getElementById('chips');
 const cartBar = document.getElementById('cartBar');
@@ -353,8 +385,19 @@ function renderCart(cart) {
     '🛒 ' + cart.restaurant_name + ' · Rs ' + cart.subtotal));
   const items = el('div', 'items');
   cart.items.forEach(item => {
-    items.appendChild(el('div', '',
-      item.quantity + ' × ' + item.name + ' — Rs ' + item.line_total));
+    const row = el('div', 'cartRow');
+    row.appendChild(el('span', 'grow',
+      item.name + ' — Rs ' + item.line_total));
+    const minus = el('button', 'qtyBtn', '−');
+    minus.onclick = () => cartQty(item.dish_id, item.quantity - 1);
+    const qty = el('span', '', String(item.quantity));
+    const plus = el('button', 'qtyBtn', '+');
+    plus.onclick = () => cartQty(item.dish_id, item.quantity + 1);
+    const remove = el('button', 'qtyBtn', '✕');
+    remove.title = 'Remove';
+    remove.onclick = () => cartQty(item.dish_id, 0);
+    row.append(minus, qty, plus, remove);
+    items.appendChild(row);
   });
   if (cart.checkout_blockers && cart.checkout_blockers.length) {
     items.appendChild(el('div', '', cart.checkout_blockers.join('; ')));
@@ -362,7 +405,30 @@ function renderCart(cart) {
   cartBar.appendChild(items);
   const preview = el('button', '', 'Preview order');
   preview.onclick = () => send('preview');
-  cartBar.appendChild(preview);
+  const close = el('button', 'ghost', 'Close');
+  close.onclick = () => { cartBar.className = ''; };
+  cartBar.append(preview, close);
+}
+async function cartQty(dishId, quantity) {
+  try {
+    const headers = {'Content-Type': 'application/json',
+                     'Authorization': 'Bearer ' + token};
+    const res = quantity <= 0
+      ? await fetchRetry('/api/cart/items/' + dishId,
+                         {method: 'DELETE', headers})
+      : await fetchRetry('/api/cart/items/' + dishId, {
+          method: 'PATCH', headers,
+          body: JSON.stringify({quantity: quantity,
+                                confirm_budget: true})});
+    const data = await res.json();
+    if (!res.ok) {
+      addMsg(data.detail || 'Could not update cart.', 'genie');
+      return;
+    }
+    renderCart(data.items ? data : data.cart);
+  } catch (err) {
+    addMsg('Network hiccup updating cart - try again.', 'genie');
+  }
 }
 function renderPreview(preview) {
   if (!preview) return;
@@ -371,6 +437,7 @@ function renderPreview(preview) {
   const lines = el('div', 'meta');
   preview.items.forEach(item => lines.appendChild(el('div', '',
     item.quantity + ' × ' + item.name + ' — Rs ' + item.line_total)));
+  lines.appendChild(el('div', '', 'Pay on delivery (demo, no real payment)'));
   lines.appendChild(el('div', '',
     'Subtotal Rs ' + preview.subtotal + ' · Delivery Rs ' +
     preview.delivery_fee + ' · Tax Rs ' + preview.tax));
@@ -383,7 +450,7 @@ function renderPreview(preview) {
   const row = el('div', 'addrow');
   const confirm = el('button', '', 'Confirm order');
   confirm.onclick = () => send(preview.requires_budget_confirmation
-    ? 'confirm budget' : 'confirm');
+    ? 'confirm order budget' : 'confirm');
   const cancel = el('button', 'ghost', 'Cancel');
   cancel.onclick = () => send('cancel');
   row.append(confirm, cancel);
@@ -409,7 +476,7 @@ function renderOrder(order) {
   });
   card.appendChild(steps);
   const refresh = el('button', 'ghost', 'Refresh status');
-  refresh.onclick = () => send('status');
+  refresh.onclick = () => send('track my order');
   card.appendChild(refresh);
   log.appendChild(card);
   scrollDown();
@@ -440,14 +507,20 @@ function renderMoodChips() {
 }
 let sending = false;
 let liveMode = false;
+const sendQueue = [];
 async function send(message) {
-  if (!message.trim() || sending) return null;
+  if (!message.trim()) return null;
+  if (!token) {
+    addMsg('Connecting to Genie… one second, then try again.', 'genie');
+    return null;
+  }
+  if (sending) { sendQueue.push(message); return null; }
   sending = true;
   document.getElementById('send').disabled = true;
   addMsg(message, 'me');
   const typing = showTyping();
   try {
-    const res = await fetch('/api/genie/chat', {
+    const res = await fetchRetry('/api/genie/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json',
                 'Authorization': 'Bearer ' + token},
@@ -472,6 +545,7 @@ async function send(message) {
     sending = false;
     document.getElementById('send').disabled = false;
     document.getElementById('text').focus();
+    if (sendQueue.length) send(sendQueue.shift());
   }
 }
 async function loadSamples() {
@@ -504,18 +578,39 @@ async function loadSamples() {
 async function startChat(announce) {
   const allergens = document.getElementById('allergens').value
     .split(',').map(s => s.trim()).filter(Boolean);
-  const res = await fetch('/api/eval/token', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      diet: document.getElementById('diet').value,
-      city: document.getElementById('city').value,
-      allergens: allergens,
-      budget: Number(document.getElementById('budget').value) || null
-    })
-  });
-  const data = await res.json();
-  if (!res.ok) { alert(data.detail || 'Could not create profile'); return; }
-  token = data.token;
+  const profile = {
+    diet: document.getElementById('diet').value,
+    city: document.getElementById('city').value,
+    allergens: allergens,
+    budget: Number(document.getElementById('budget').value) || null
+  };
+  document.body.classList.add('connecting');
+  try {
+    if (token) {
+      // Same user, same cart/orders: update profile in place.
+      const res = await fetchRetry('/api/profile', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json',
+                  'Authorization': 'Bearer ' + token},
+        body: JSON.stringify(profile)
+      });
+      if (!res.ok) { alert('Could not update profile'); return; }
+    } else {
+      const res = await fetchRetry('/api/eval/token', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(profile)
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'Could not create profile'); return; }
+      token = data.token;
+    }
+  } catch (err) {
+    addMsg('Could not connect to Genie. Check your connection and ' +
+           'tap your profile chip to retry.', 'genie');
+    return;
+  } finally {
+    document.body.classList.remove('connecting');
+  }
   document.getElementById('profileCard').classList.add('hidden');
   const dietLabel = document.getElementById('diet')
     .selectedOptions[0].textContent;
@@ -533,6 +628,16 @@ async function startChat(announce) {
   loadSamples();
 }
 document.getElementById('start').onclick = () => startChat(true);
+function setDiet(diet) {
+  document.getElementById('diet').value = diet;
+  document.getElementById('dietVeg').classList.toggle(
+    'active', diet === 'veg');
+  document.getElementById('dietNonveg').classList.toggle(
+    'active', diet === 'nonveg');
+  startChat(true);
+}
+document.getElementById('dietVeg').onclick = () => setDiet('veg');
+document.getElementById('dietNonveg').onclick = () => setDiet('nonveg');
 document.getElementById('profileToggle').onclick = () =>
   document.getElementById('profileCard').classList.toggle('hidden');
 renderMoodChips();
@@ -551,14 +656,35 @@ const avatar = document.getElementById('avatar');
 const liveBar = document.getElementById('liveBar');
 const liveStatus = document.getElementById('liveStatus');
 let recognition = null;
+let speaking = false;
+let utteranceSeq = 0;
+let lastSpoken = '';
+let noSpeechStreak = 0;
 function setLiveStatus(text, mode) {
   liveStatus.textContent = text;
   avatar.className = 'logo' + (mode ? ' ' + mode : '');
 }
+function normalizeSpeech(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\\s+/g, ' ').trim();
+}
+function isEcho(said) {
+  // Mic hearing Genie's own TTS: transcript overlaps the last reply.
+  const heard = normalizeSpeech(said);
+  const spoken = normalizeSpeech(lastSpoken);
+  if (!heard || !spoken) return false;
+  if (spoken.includes(heard) && heard.length > 12) return true;
+  const heardWords = new Set(heard.split(' '));
+  const overlap = spoken.split(' ')
+    .filter(word => heardWords.has(word)).length;
+  return heardWords.size > 3 && overlap / heardWords.size > 0.7;
+}
 function speak(text) {
-  if (!('speechSynthesis' in window)) { listenAgain(); return; }
+  if (!('speechSynthesis' in window)) { scheduleListen(400); return; }
   const clean = text.replace(/[\\u{1F300}-\\u{1FAFF}\\u2600-\\u27BF]/gu, '')
                     .replace(/Rs /g, 'rupees ').slice(0, 420);
+  lastSpoken = clean;
+  const mySeq = ++utteranceSeq;
   const utterance = new SpeechSynthesisUtterance(clean);
   utterance.lang = 'en-IN';
   utterance.rate = 0.98;
@@ -567,34 +693,62 @@ function speak(text) {
   utterance.voice = voices.find(v => /en[-_]IN/i.test(v.lang) &&
                         /female|zira|veena|priya/i.test(v.name)) ||
                     voices.find(v => /^en/i.test(v.lang)) || null;
+  speaking = true;
   setLiveStatus('🧞 Genie is speaking…', 'speaking');
-  utterance.onend = () => { if (liveMode) listenAgain(); };
-  utterance.onerror = () => { if (liveMode) listenAgain(); };
-  speechSynthesis.cancel();
+  const done = () => {
+    if (mySeq !== utteranceSeq) return;  // stale onend from cancel()
+    speaking = false;
+    if (liveMode) scheduleListen(700);  // let the room go quiet first
+  };
+  utterance.onend = done;
+  utterance.onerror = done;
+  speechSynthesis.cancel();  // fires stale onend - guarded by mySeq
   speechSynthesis.speak(utterance);
 }
+function scheduleListen(delayMs) {
+  setTimeout(() => { if (liveMode && !speaking) listenAgain(); }, delayMs);
+}
 function listenAgain() {
-  if (!liveMode || !Recognition) return;
-  recognition = new Recognition();
-  recognition.lang = 'en-IN';
-  recognition.interimResults = false;
+  if (!liveMode || !Recognition || speaking) return;
+  if (!recognition) {  // single instance, reused
+    recognition = new Recognition();
+    recognition.lang = 'en-IN';
+    recognition.interimResults = false;
+    recognition.onresult = event => {
+      const said = event.results[0][0].transcript;
+      if (speaking || isEcho(said)) { scheduleListen(500); return; }
+      noSpeechStreak = 0;
+      setLiveStatus('🧞 Genie is thinking…', '');
+      send(said);  // reply is spoken by send() in live mode
+    };
+    recognition.onerror = event => {
+      if (!liveMode) return;
+      if (event.error === 'no-speech') {
+        noSpeechStreak++;
+        if (noSpeechStreak >= 4) {
+          setLiveStatus('Still here - tap Talk live when ready', '');
+          return;
+        }
+        scheduleListen(600 * noSpeechStreak);  // backoff, no tight loop
+      } else if (event.error !== 'aborted') {
+        setLiveStatus('Mic hiccup - tap Talk live again', '');
+      }
+    };
+  }
+  try { recognition.abort(); } catch (err) {}
   setLiveStatus('🎙 Listening… tell Genie how you feel', 'listening');
-  recognition.onresult = event => {
-    const said = event.results[0][0].transcript;
-    setLiveStatus('🧞 Genie is thinking…', '');
-    send(said);  // reply is spoken by send() in live mode
-  };
-  recognition.onerror = event => {
-    if (liveMode && event.error === 'no-speech') listenAgain();
-    else if (liveMode) setLiveStatus('Mic hiccup - tap Talk live again', '');
-  };
-  try { recognition.start(); } catch (err) { /* already running */ }
+  setTimeout(() => {
+    if (!liveMode || speaking) return;
+    try { recognition.start(); } catch (err) { /* already running */ }
+  }, 150);
 }
 function stopLive() {
   liveMode = false;
+  speaking = false;
+  utteranceSeq++;
   liveBar.className = '';
   avatar.className = 'logo';
-  if (recognition) { try { recognition.stop(); } catch (err) {} }
+  if (recognition) { try { recognition.abort(); } catch (err) {} }
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
 document.getElementById('liveStop').onclick = stopLive;
@@ -605,6 +759,7 @@ function startLive() {
     return;
   }
   liveMode = true;
+  noSpeechStreak = 0;
   liveBar.className = 'open';
   listenAgain();
 }
