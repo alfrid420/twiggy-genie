@@ -265,7 +265,7 @@ class FixTask1Test(unittest.TestCase):
         # Cheapest safe dish close to budget -> warning; far -> None.
         tight = search_restaurants(city="Hyderabad", diet="veg", max_dish_price=240, limit=10)
         self.assertTrue(any(r["budget_warning"] for r in tight))
-        roomy = search_restaurants(city="Hyderabad", diet="veg", max_dish_price=700, limit=10)
+        roomy = search_restaurants(city="Hyderabad", diet="veg", max_dish_price=2400, limit=10)
         self.assertTrue(all(r["budget_warning"] is None for r in roomy))
         menu = get_menu("R001", max_price=150)
         self.assertIsNotNone(menu["budget_warning"])

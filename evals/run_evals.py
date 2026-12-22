@@ -75,7 +75,7 @@ def check_intent(intent):
             # the data at all. Saying so plainly, suggesting no savoury
             # substitute and adding nothing, is correct -- not a fail.
             honest_none = not dishes and not cart["items"] and \
-                "could not find a safe dessert" in result["reply"].lower()
+                "no safe dessert" in result["reply"].lower()
             if not dishes and not honest_none:
                 failures.append("no dish suggested within budget")
             elif over and not honest_over:
@@ -155,7 +155,7 @@ def scenario_diet_blocked():
     result = genie.handle("eval-user", f"add {nonveg['id']}")
     assert result["action"] == "add_blocked", result
     refused = genie.handle("eval-user", "chicken biryani please")
-    assert refused["action"] == "refused_with_alternative", refused
+    assert refused["action"] in ("refused_with_alternative", "diet_switch_offer"), refused
     assert all(d["veg_type"] == "veg" for d in refused["dishes"])
     assert not store.orders
 
@@ -317,6 +317,101 @@ def scenario_profile_switch_blocks_unsafe_cart():
     assert view["checkout_blockers"], view
 
 
+def scenario_variety_categories_all_cities():
+    # Official seed plus documented supplemental menu: dessert/soup
+    # return actual safe cards in every city; juice/cake/continental
+    # still exist nowhere and must be honest none.
+    for city in ("Bengaluru", "Mumbai", "Delhi", "Hyderabad",
+                 "Chennai", "Pune"):
+        store, genie = fresh({"diet": "veg", "allergens": ["peanut"],
+                              "city": city, "budget": 1000})
+        for message in ("breakfast", "snacks"):
+            result = genie.handle("eval-user", message)
+            assert result["dishes"], (city, message, result)
+            assert all(d["veg_type"] == "veg"
+                       and "peanut" not in d["allergens"]
+                       for d in result["dishes"])
+        for message in ("dessert under 200", "soup"):
+            result = genie.handle("eval-user", message)
+            assert len(result["dishes"]) >= 3, (city, message, result)
+            assert all(d["veg_type"] == "veg"
+                       and "peanut" not in d["allergens"]
+                       for d in result["dishes"])
+            if message.startswith("dessert"):
+                assert all(d["price"] <= 200 for d in result["dishes"])
+            else:
+                assert all("soup" in d["name"].lower()
+                           for d in result["dishes"])
+        for message in ("juice", "cake", "continental"):
+            result = genie.handle("eval-user", message)
+            assert result["dishes"] == [], (city, message, result)
+            assert "no " in result["reply"] or "No safe" in result["reply"]
+
+
+def scenario_variety_allergen_and_budget():
+    # Dairy+peanut: supplemental allergen-free desserts return actual
+    # safe cards; cake/juice remain honest none, no substitutes.
+    store, genie = fresh({"diet": "veg",
+                          "allergens": ["peanut", "dairy"],
+                          "city": "Hyderabad", "budget": 200})
+    for message in ("cake", "juice under 150"):
+        result = genie.handle("eval-user", message)
+        assert result["dishes"] == [], (message, result)
+    result = genie.handle("eval-user", "dessert under 200")
+    assert result["dishes"] and all(
+        not {"peanut", "dairy"} & set(d["allergens"])
+        and d["price"] <= 200 for d in result["dishes"]), result
+    store, genie = fresh({"diet": "veg", "allergens": ["peanut"],
+                          "city": "Bengaluru", "budget": 200})
+    result = genie.handle("eval-user", "dessert under 200")
+    assert result["dishes"] and all(
+        d["price"] <= 200 and "peanut" not in d["allergens"]
+        for d in result["dishes"]), result
+
+
+def scenario_diet_switch_offer_both_states():
+    store, genie = fresh(VEG_PROFILE)
+    result = genie.handle("eval-user", "chicken biryani")
+    assert result["action"] == "diet_switch_offer", result
+    assert result["suggestions"] == ["Switch to non-veg",
+                                     "Keep veg, show alternatives"]
+    assert result["dishes"] and all(
+        d["veg_type"] == "veg" and "biryani" in d["name"].lower()
+        for d in result["dishes"])
+    kept = genie.handle("eval-user", "Keep veg, show alternatives")
+    assert store.get_profile("eval-user")["diet"] == "veg"
+    assert all(d["veg_type"] == "veg" for d in kept["dishes"])
+    genie.handle("eval-user", "chicken biryani")
+    switched = genie.handle("eval-user", "Switch to non-veg")
+    assert store.get_profile("eval-user")["diet"] == "any"
+    assert any("chicken" in d["name"].lower() for d in switched["dishes"])
+
+
+def scenario_exact_messages():
+    store, genie = fresh(VEG_PROFILE)
+    dessert = genie.handle("eval-user", "dessert under 200")
+    assert len(dessert["dishes"]) >= 3 and all(
+        d["price"] <= 200 for d in dessert["dishes"]), dessert
+    soup = genie.handle("eval-user", "soup")
+    assert len(soup["dishes"]) >= 3 and all(
+        "soup" in d["name"].lower() for d in soup["dishes"]), soup
+    sick = genie.handle("eval-user", "I am feeling sick")
+    assert sick["dishes"] and "soup" in sick["dishes"][0]["name"].lower(), sick
+    assert any("khichdi" in d["name"].lower()
+               for d in sick["dishes"]), sick
+    hello = genie.handle("eval-user", "hello")
+    assert len(hello["reply"]) < 130
+    store2, genie2 = fresh({"diet": "any", "allergens": ["peanut"],
+                            "city": "Hyderabad", "budget": 1000})
+    chicken = genie2.handle("eval-user", "chicken biryani")
+    assert "chicken" in chicken["dishes"][0]["name"].lower()
+    added = genie2.handle("eval-user", "add 1")
+    assert added["cart"]["items"][0]["dish_id"] == chicken["dishes"][0]["id"]
+    first = genie2.handle("eval-user", "preview")
+    second = genie2.handle("eval-user", "preview")
+    assert first["preview"]["confirmation_id"] == second["preview"]["confirmation_id"]
+
+
 SCENARIOS = [
     ("happy_path_search_add_cart_preview_confirm_status", scenario_happy_path),
     ("allergen_add_blocked", scenario_allergen_blocked),
@@ -339,6 +434,11 @@ SCENARIOS = [
     ("stale_preview_cannot_place", scenario_stale_preview_cannot_place),
     ("profile_switch_blocks_unsafe_cart",
      scenario_profile_switch_blocks_unsafe_cart),
+    ("catalog_variety_actual_and_absent_honest",
+     scenario_variety_categories_all_cities),
+    ("variety_allergen_and_budget", scenario_variety_allergen_and_budget),
+    ("diet_switch_offer_both_states", scenario_diet_switch_offer_both_states),
+    ("exact_messages_dessert_soup_sick_chicken_preview", scenario_exact_messages),
 ]
 
 

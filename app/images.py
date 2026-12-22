@@ -59,12 +59,12 @@ _CATEGORY_PHOTOS = {
     # Prepared bowls only - no raw-ingredient flat-lays.
     "healthy_cooked": ["1512621776951-a57141f2eefd",
                        "1546069901-ba9599a7e63c",
-                       "1547592166-23ac45744acd",
-                       "1603133872878-684f208fb84b"],
+                       "1547592166-23ac45744acd"],
     "grilled": ["1546833999-b9f581a1996d", "1546069901-ba9599a7e63c",
                 "1512621776951-a57141f2eefd"],
     "soup": ["1547592166-23ac45744acd", "1546069901-ba9599a7e63c",
-             "1512621776951-a57141f2eefd"],
+             "1512621776951-a57141f2eefd", "1603133872878-684f208fb84b",
+             "1585937421612-70a008356fbe", "1565557623262-b51c2513a641"],
     "shake": ["1577805947697-89e18249d767", "1579954115545-a95591f28bfc"],
     "dessert": ["1551024506-0bccd828d307", "1563805042-7684c019e1cb",
                 "1488477181946-6428a0291777", "1558961363-fa8fdf82db35"],
@@ -89,6 +89,18 @@ _CATEGORY_PHOTOS = {
              "1589302168068-964664d93dc0"],
     "bread": ["1567188040759-fb8a883dc6d8", "1585937421612-70a008356fbe",
               "1528735602780-2552fd46c7af"],
+    "cake": ["1558961363-fa8fdf82db35", "1488477181946-6428a0291777",
+             "1551024506-0bccd828d307", "1563805042-7684c019e1cb"],
+    "juice": ["1577805947697-89e18249d767", "1579954115545-a95591f28bfc",
+              "1551024506-0bccd828d307"],
+    "salad": ["1512621776951-a57141f2eefd", "1546069901-ba9599a7e63c",
+              "1547592166-23ac45744acd"],
+    "breakfast": ["1567188040759-fb8a883dc6d8", "1630383249896-424e482df921",
+                  "1528735602780-2552fd46c7af", "1589301760014-d929f3979dbc"],
+    "continental": ["1621996346565-e3dbc646d9a9", "1513104890138-7c749659a591",
+                    "1568901346375-23c9450c58cd", "1528735602780-2552fd46c7af"],
+    "snack": ["1601050690597-df0568f70950", "1567188040759-fb8a883dc6d8",
+              "1528735602780-2552fd46c7af", "1585937421612-70a008356fbe"],
     "fallback": ["1585937421612-70a008356fbe", "1565557623262-b51c2513a641",
                  "1563379091339-03b21ab4a4f8", "1603133872878-684f208fb84b"],
 }
@@ -99,9 +111,9 @@ _KEYWORD_CATEGORY = [
     ("prawn", "seafood_prawn"), ("fish", "seafood_fish"),
     ("seafood", "seafood_prawn"),
     ("grilled chicken", "grilled"), ("kathi roll", "wrap"),
-    ("paneer tikka salad", "healthy_cooked"),
-    ("quinoa", "healthy_cooked"), ("millet", "healthy_cooked"),
-    ("sprouts", "healthy_cooked"), ("salad", "healthy_cooked"),
+    ("paneer tikka salad", "salad"), ("khichdi", "soup"),
+    ("quinoa", "salad"), ("millet", "soup"),
+    ("sprouts", "salad"), ("salad", "salad"),
     ("dosa", "dosa"), ("idli", "south_indian"),
     ("uttapam", "south_indian"), ("upma", "south_indian"),
     ("medu vada", "south_indian"),
@@ -114,6 +126,9 @@ _KEYWORD_CATEGORY = [
     ("dabeli", "street"), ("samosa", "street"), ("chaat", "street"),
     ("peanut chikki", "dessert"), ("gulab jamun", "dessert"),
     ("rasmalai", "dessert"), ("fruit custard", "dessert"),
+    ("sorbet", "dessert"), ("payasam", "dessert"),
+    ("baked yogurt", "dessert"), ("chocolate mousse", "dessert"),
+    ("cream cup", "dessert"),
     ("brownie", "dessert"), ("cake", "dessert"),
     ("ice cream", "dessert"), ("dessert", "dessert"),
     ("paneer butter", "paneer"), ("kadai paneer", "paneer"),
@@ -156,6 +171,22 @@ def _pick(category, seed):
 
 def dish_image_url(dish, cuisine=None):
     """Cooked category photo for a dish. Always returns a URL."""
+    # Supplemental dessert/soup cards in one city must not collapse to
+    # two cards through photo-hash collisions: their consecutive S IDs
+    # rotate deterministically through the category photo pool.
+    category = str(dish.get("category") or "").strip().lower()
+    if dish.get("source") == "supplemental" and category in _CATEGORY_PHOTOS:
+        photos = _CATEGORY_PHOTOS[category]
+        try:
+            index = int(str(dish.get("id") or "S0")[1:]) % len(photos)
+        except ValueError:
+            index = 0
+        photo = photos[index]
+        if photo.startswith("https://"):
+            return photo
+        return ("https://images.unsplash.com/photo-{}"
+                "?auto=format&fit=crop&w=800&h=520&q=72&crop=entropy"
+                ).format(photo)
     name = str(dish.get("name") or "").lower()
     base = re.sub(r"\s*\(.*", "", name).strip()
     category = None

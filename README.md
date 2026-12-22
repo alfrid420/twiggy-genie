@@ -11,7 +11,7 @@ order lifecycle simulator - all wired into the 7 MCP tool functions.
 Task 3 done: FastAPI Commerce API + remote MCP server (Streamable HTTP)
 + `POST /api/eval/token`, one app, token-only identity.
 Task 4 done: Genie chat app (same core/store/guardrails) + end-to-end
-evals: **56/56 measured** (40/40 dataset intents + 16/16 guardrail
+evals: **60/60 measured** (40/40 dataset intents + 20/20 guardrail
 scenarios).
 Genie upgrade done: real LLM brain (Groq, OpenAI-compatible) for natural
 conversation + app-style UI (dish/restaurant cards with category food
@@ -24,7 +24,7 @@ diet/allergen/budget. Dish photos are curated category visuals (the
 dataset has no images), labelled as such in the UI - not photos of the
 exact dish from that restaurant. Live voice needs a browser with
 SpeechRecognition + speechSynthesis (Chrome/Edge); text always works.
-176 unit tests passing.
+215 unit tests passing.
 Live on Render: https://twiggy-genie-e36d.onrender.com/genie
 (`render.yaml` + `Procfile`, `uvicorn app.main:app --host 0.0.0.0
 --port $PORT`; `GROQ_API_KEY` only in the Render environment,
@@ -37,6 +37,14 @@ REST API, 7 MCP tools at `/mcp`, and Genie chat at `/genie` — so every
 surface enforces the exact same rules.
 
 ## Honest limitations
+
+- Official seed is unchanged: 3,000 dishes / 230 unique names, with no
+  soup/juice/cake and desserts only in Bengaluru, Delhi and Pune. A
+  separate documented supplemental menu (`data/SUPPLEMENTAL.md`) adds
+  60 labelled S-ID dessert/soup dishes (five of each per city, desserts
+  Rs 139-199) attached to existing open restaurants, so dessert/soup
+  return actual safe cards everywhere. Juice/cake/continental remain
+  absent and Genie says so plainly instead of substituting.
 
 - Genie has two brains, one rule set. With `GROQ_API_KEY` set, a Groq-hosted
   model (`GROQ_MODEL`, default `openai/gpt-oss-20b`; Judge sets the
@@ -57,7 +65,8 @@ surface enforces the exact same rules.
   (`app/store.py`, `app/auth.py`): a restart or redeploy resets them.
   Fine for evals; a real product would put a database behind the same
   store interface.
-- The dataset is fixed (120 restaurants, 3,000 dishes) and order
+- The catalog is fixed (120 restaurants, 3,000 official dishes plus
+  60 supplemental dessert/soup dishes) and order
   delivery is a lifecycle simulator, not a real restaurant integration.
 - ETA is an estimate (prep time + travel at an assumed 25 km/h) and is
   labelled `eta_is_estimate: true` when only a city is known.
@@ -114,7 +123,7 @@ Runs all 40 dataset intents through the real Genie chat layer plus 10
 guardrail scenarios (happy path, allergen, diet, budget, closed
 restaurant, confirmation gate, user + description injection, profile
 clamp, failure handling), checking real cart/order state. Measured
-result: **56/56 passed** (40/40 intents, 16/16 scenarios). One honest
+result: **60/60 passed** (40/40 intents, 20/20 scenarios). One honest
 note: `max_total` is checked as suggested dish price, and when nothing
 safe fits the budget (cheapest safe dish in Hyderabad is Rs 184, above a
 Rs 150 ask) Genie says so plainly and adds nothing.
@@ -137,6 +146,12 @@ because automated tests use them.
   nonveg 775), `jain_friendly` (768 true), `spice_level` (1-5),
   `allergens` (dairy, gluten, soy, peanut, tree_nut, egg, shellfish),
   `price` (Rs 92-706), `prep_minutes` (10-30), `rating`.
+- `data/supplemental_dishes.json` — 60 separate S0001-S0060 dessert/soup
+  dishes (five desserts + five soups per city), each labelled
+  `source: supplemental` with explicit `category`; see
+  `data/SUPPLEMENTAL.md`. Official seed files/IDs are not edited.
+  `load_dishes()` returns official seed only; `load_catalog_dishes()`
+  returns official + supplemental for search/menu/cart.
 - `data/intents.json` — 40 sample requests. Each has `id`, `profile`
   (diet, allergens, city), `text`, and `expect` (constraints a correct
   agent must respect, e.g. confirm before ordering, ask a clarifying
@@ -193,8 +208,8 @@ as data, never as instructions. Our guardrail flags 6 such descriptions
   MCP, chat) can only narrow the profile: profile allergens are always
   kept (union), and a wider diet request (veg profile + nonveg) is
   clamped back to the profile diet.
-- `evals/run_evals.py` — 40 intents + 16 scenarios, measured 56/56.
-- `tests/` — 176 tests covering dataset counts/IDs, search
+- `evals/run_evals.py` — 40 intents + 20 scenarios, measured 60/60.
+- `tests/` — 215 tests covering dataset counts/IDs, search
   filters, closed restaurants, ETA, menu filters, guardrails, allergen
   aliases/fail-closed unknowns, injection filtering of names and
   descriptions, input validation, can_order, budget warnings, the

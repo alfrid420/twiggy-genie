@@ -77,9 +77,22 @@ FOOD_TERMS = {
     "chaat": ("Street Food", "chaat"),
     "pav bhaji": ("Street Food", "pav bhaji"),
     "vada pav": ("Street Food", "vada pav"),
+    "soup": (None, "soup"), "soups": (None, "soup"),
+    "juice": (None, "juice"), "juices": (None, "juice"),
+    "shake": (None, "juice"), "smoothie": (None, "juice"),
+    "cake": (None, "cake"), "cakes": (None, "cake"),
+    "pastry": (None, "cake"), "pastries": (None, "cake"),
+    "snack": (None, "snack"), "snacks": (None, "snack"),
+    "salads": ("Healthy", "salad"),
+    "breakfast": (None, "breakfast"),
+    "continental": (None, "continental"),
+    "pasta": (None, "pasta"), "pizza": (None, "pizza"),
+    "burger": (None, "burger"), "sandwich": (None, "sandwich"),
+    "momos": (None, "momos"), "momo": (None, "momos"),
+    "ice cream": (None, "ice cream"),
+    "sweets": ("Desserts", None),
     "lunch": (None, None),
     "dinner": (None, None),
-    "breakfast": (None, None),
     "food": (None, None),
 }
 
@@ -95,13 +108,34 @@ ALLERGEN_WORDS = {
     "cashew": "tree_nut", "almond": "tree_nut",
     "wheat": "gluten", "bread": "gluten",
 }
-# Dish names that are actually desserts/sweets in the data. A dessert
-# request must return these or honestly say none are available; it must
-# never fall back to savoury dishes (Tina B2).
+# Dish names that are actually desserts/sweets in the catalog: official
+# seed desserts plus the documented supplemental dessert menu
+# (data/SUPPLEMENTAL.md). A dessert request must return these or
+# honestly say none are safe; never savoury substitutes (Tina B2).
 DESSERT_DISH_TERMS = ("rasmalai", "gulab jamun", "chocolate brownie",
-                      "fruit custard", "peanut chikki", "kulfi", "halwa",
-                      "kheer", "jalebi", "ladoo", "barfi", "ice cream",
-                      "falooda", "payasam", "cake")
+                      "fruit custard", "peanut chikki", "sorbet",
+                      "payasam", "baked yogurt", "chocolate mousse",
+                      "cream cup")
+# Derived groupings over catalog dish names. Soup is a real supplemental
+# category in every city; sick picks gentle soup plus official khichdi/
+# idli/upma. Juice/cake/etc. remain absent and honest below.
+DERIVED_CATEGORY_TERMS = {
+    "snack": ("chaat", "pav bhaji", "vada pav", "bhel puri", "pani puri",
+              "dabeli", "medu vada", "aloo paratha"),
+    "breakfast": ("idli", "dosa", "upma", "aloo paratha", "medu vada"),
+    "soup": ("soup",),
+    "sick": ("soup", "khichdi", "idli", "upma", "dal makhani",
+             "lemon rice"),
+}
+# Categories still absent from the catalog everywhere, with the nearest
+# real grouping to suggest instead (truthfully labelled as nearest).
+ABSENT_EVERYWHERE = {
+    "juice": "salad", "shake": "salad",
+    "smoothie": "salad", "cake": "dessert", "pastry": "dessert",
+    "continental": "chinese", "pasta": "noodles", "pizza": "chinese",
+    "burger": "chaat", "sandwich": "chaat", "momos": "chinese",
+    "ice cream": "dessert",
+}
 NONVEG_WORDS = ["chicken", "mutton", "fish", "prawn", "prawns", "shrimp",
                 "crab", "meat", "nonveg", "non veg", "non-veg"]
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
@@ -147,7 +181,7 @@ MOODS = {
         "triggers": ["light and healthy", "healthy mood", "something fresh",
                      "something light", "not heavy", "light meal",
                      "eat light"],
-        "params": {"cuisine": "Healthy", "light": True},
+        "params": {"light": True},
         "reason": "Fresh and light it is - these will not weigh you down.",
     },
     "spicy": {
@@ -157,6 +191,14 @@ MOODS = {
         "params": {"spicy": True},
         "reason": "Spicy kick coming up - real heat, still within your "
                   "diet and allergy rules.",
+    },
+    "sick": {
+        "triggers": ["feeling sick", "i am sick", "i'm sick", "unwell",
+                     "not well", "fever", "cold and cough", "sore throat",
+                     "stomach upset", "feeling ill"],
+        "params": {"sick": True, "light": True},
+        "reason": "Sorry you're not feeling well - something warm, "
+                  "light and gentle should help.",
     },
     "budget": {
         "triggers": ["budget treat", "pocket friendly", "cheap treat",
@@ -244,6 +286,8 @@ class Genie:
             "last_clarifying_question": None,
             "last_clarifying_topic": None,
             "preferences": {"spice": None, "favourites": [], "dislikes": []},
+            "pending_diet_switch": None,
+            "search_rotation": 0,
         })
 
     def brain_status(self):
@@ -290,6 +334,68 @@ class Genie:
         result = {"reply": text, "action": action}
         result.update(data)
         return result
+
+    def _cities_with(self, wanted):
+        """Cities where the catalog really has this dish/cuisine."""
+        rests = self.store.restaurants
+        cities = []
+        for dish in self.store.dishes.values():
+            name = dish["name"].lower()
+            rest = rests.get(dish["restaurant_id"]) or {}
+            if dish.get("category") == wanted:
+                hit = True
+            elif wanted == "dessert":
+                hit = any(t in name for t in DESSERT_DISH_TERMS)
+            elif wanted in DERIVED_CATEGORY_TERMS:
+                hit = any(t in name for t in DERIVED_CATEGORY_TERMS[wanted])
+            elif wanted in CUISINES:
+                hit = rest.get("cuisine", "").lower() == wanted
+            else:
+                hit = wanted in name
+            city = rest.get("city")
+            if hit and city and city not in cities:
+                cities.append(city)
+        order = [c.title() for c in CITIES]
+        return [c for c in order if c in cities]
+
+    def _absent_reply(self, wanted, city, clamped_note="", budget=None):
+        """Honest none on official data: name where it really exists,
+        or the nearest real category in this city. Never invent."""
+        cities = self._cities_with(wanted)
+        nearest = ABSENT_EVERYWHERE.get(wanted)
+        if cities and city not in cities:
+            where = ", ".join(cities)
+            reply = (f"No safe {wanted} in {city} in the menu data - "
+                     f"{wanted} is available in {where}. "
+                     "Tap a chip or ask for a meal here.")
+            chips = [f"{wanted.title()} in {cities[0]}",
+                     "Something light"]
+        elif nearest:
+            near_cities = self._cities_with(nearest)
+            if city in near_cities:
+                reply = (f"The menu data has no {wanted} in any city, "
+                         f"so I won't invent one. Nearest real option "
+                         f"in {city}: {nearest}.")
+                chips = [f"Show me {nearest}", "Something light"]
+            else:
+                reply = (f"The menu data has no {wanted} in any city, "
+                         f"so I won't invent one. Nearest real option "
+                         f"is {nearest} in {', '.join(near_cities)}.")
+                chips = [f"{nearest.title()} in {near_cities[0]}",
+                         "Something light"] if near_cities else \
+                    ["Something light"]
+        else:
+            reply = (f"I could not find a safe {wanted} in {city} "
+                     "for your profile in the menu data, so I have "
+                     "not suggested something unrelated instead.")
+            chips = ["Something light", "Show my cart"]
+        if budget:
+            reply = reply.replace(f"safe {wanted}",
+                                  f"safe {wanted} under Rs {budget}")
+        reply += " I won't order without your confirm."
+        return self._reply(reply + clamped_note, "search",
+                           restaurants=[], dishes=[],
+                           suggestions=chips)
 
     def _cart_text(self, cart):
         if not cart["items"]:
@@ -449,8 +555,8 @@ class Genie:
                 if negated or re.search(
                         r"\b(mild|less spicy|not too spicy)\b", clause):
                     prefs["spice"] = "mild"
-                elif re.search(r"\b(love|like|prefer|extra|craving)\b",
-                               clause) or "spicy kick" in clause:
+                elif re.search(r"\b(love|like|prefer|always)\b",
+                               clause):  # one-off kick != standing taste
                     prefs["spice"] = "spicy"
             for term in FOOD_TERMS:
                 if term in ("food", "lunch", "dinner", "breakfast"):
@@ -580,12 +686,13 @@ class Genie:
 
         effective_budget = budget
 
-        def run_search(search_cuisine, query=None, max_price="budget"):
+        def run_search(search_cuisine, query=None, max_price="budget",
+                       limit=5):
             return core.search_restaurants(
                 city=city, cuisine=search_cuisine, query=query, diet=diet,
                 allergens=allergens,
                 max_dish_price=budget if max_price == "budget" else max_price,
-                limit=5,
+                limit=limit,
                 restaurants=list(self.store.restaurants.values()),
                 dishes=list(self.store.dishes.values()))
 
@@ -593,7 +700,13 @@ class Genie:
             re.search(r"\b(desserts?|sweet)\b", text))
         if want_dessert:
             cuisine = "Desserts"
-        restaurants = run_search(cuisine)
+        # A named dish/category (soup, juice, cake...) may live in any
+        # restaurant in the city, not only its headline cuisine.
+        wide = bool(dish_term or want_dessert or params.get("sick")
+                    or params.get("light") or params.get("spicy"))
+        # Wide pool: official variety is spread across restaurants;
+        # cards are synced back to dish suppliers below.
+        restaurants = run_search(None if wide else cuisine, limit=20)
         fallback_note = ""
         if name_match and not cuisine:
             named = run_search(None, query=name_match.group(1).strip())
@@ -630,7 +743,7 @@ class Genie:
         # rather than suggesting nothing.
         def collect(use_term):
             found = []
-            for restaurant in restaurants[:5]:
+            for restaurant in restaurants[:20]:
                 menu = core.get_menu(
                     restaurant["id"], diet=diet, allergens=allergens,
                     max_price=effective_budget,
@@ -641,32 +754,94 @@ class Genie:
                             term in dish["name"].lower()
                             for term in DESSERT_DISH_TERMS):
                         continue
-                    if use_term and dish_term \
-                            and dish_term not in dish["name"].lower():
+                    if use_term and dish_term and not (
+                            dish_term in dish["name"].lower()
+                            or any(term in dish["name"].lower()
+                                   for term in DERIVED_CATEGORY_TERMS.get(
+                                       dish_term, ()))):
                         continue
-                    if (params.get("spicy") or prefs["spice"] == "spicy"
-                            and "spicy" in text) \
-                            and dish["spice_level"] < 3:
+                    if params.get("spicy") and dish["spice_level"] < 3:
                         continue
                     if (params.get("light") or prefs["spice"] == "mild"
                             or "light" in text) \
                             and dish["spice_level"] > 2:
                         continue
+                    if params.get("sick") and not any(
+                            term in dish["name"].lower()
+                            for term in DERIVED_CATEGORY_TERMS["sick"]):
+                        continue
                     if any(term in dish["name"].lower()
                            for term in prefs["dislikes"]):
                         continue
-                    found.append({**dish,
+                    centre = core.CITY_CENTRES.get(city.lower()) \
+                        if city else None
+                    eta = None
+                    if centre and restaurant.get("is_open"):
+                        eta, _dist = core.estimate_eta_minutes(
+                            restaurant, dish["prep_minutes"],
+                            centre[0], centre[1])
+                    found.append({**dish, "eta_minutes": eta,
                                   "restaurant_name": restaurant["name"]})
-            found.sort(key=lambda d: (d["price"], -d["rating"]))
+            def relevance(dish):
+                name = dish["name"].lower()
+                # Exact explicit dish first: "chicken biryani" must
+                # lead with chicken biryani, not veg/mutton variants.
+                exact = 0 if text and all(
+                    w in name for w in text.split()
+                    if w not in ("show", "me", "please", "under", "for")) else 1
+                if params.get("sick") and "soup" in name:
+                    sick_rank = 0
+                elif params.get("sick") and "khichdi" in name:
+                    sick_rank = 1
+                else:
+                    sick_rank = 2 if params.get("sick") else 1
+                if params.get("spicy"):
+                    return (exact, sick_rank, -dish["spice_level"],
+                            dish["price"], -dish["rating"])
+                if params.get("light"):
+                    gentle = 0 if any(t in name for t in (
+                        "salad", "khichdi", "idli", "upma", "sprouts",
+                        "lemon rice", "chaat")) else 1
+                    return (exact, sick_rank, gentle, dish["price"],
+                            -dish["rating"])
+                return (exact, sick_rank, dish["price"], -dish["rating"])
+            found.sort(key=relevance)
             # No duplicate cards: one card per dish name (cheapest first).
-            unique, seen_names = [], set()
+            unique, seen_names, seen_photos = [], set(), set()
             for dish in found:
                 key = dish["name"].split(" (")[0].strip().lower()
-                if key in seen_names:
+                photo = str(dish.get("image_url") or "").split("?")[0]
+                if key in seen_names or (photo and photo in seen_photos):
                     continue
                 seen_names.add(key)
+                if photo:
+                    seen_photos.add(photo)
                 unique.append(dish)
-            return unique[:5]
+            # Rotate generic picks so repeated asks surface different
+            # real base dishes (Regular/Large/Combo already deduped
+            # above); exact/sick priority dishes stay first.
+            rotation = session.get("search_rotation", 0)
+            exact_words = [w for w in text.split()
+                           if w not in ("show", "me", "please", "under",
+                                        "for")]
+            protected = [d for d in unique
+                         if (len(exact_words) >= 2
+                             and relevance(d)[0] == 0)
+                         or (params.get("sick")
+                             and ("soup" in d["name"].lower()
+                                  or "khichdi" in d["name"].lower()))]
+            rest = [d for d in unique if d not in protected]
+            if rest and rotation:
+                shift = rotation % len(rest)
+                rest = rest[shift:] + rest[:shift]
+            picks = (protected + rest)[:5]
+            if params.get("sick") and picks and not any(
+                    "khichdi" in d["name"].lower() for d in picks):
+                khichdi = next((d for d in unique
+                                if "khichdi" in d["name"].lower()), None)
+                if khichdi:
+                    picks = picks[:4] + [khichdi]
+            return picks
 
         dishes = collect(use_term=True)
         explicit_cuisine = next((c.title() for c in CUISINES if c in text),
@@ -677,29 +852,19 @@ class Genie:
             session["last_restaurants"] = []
             session["last_dishes"] = []
             wanted = dish_term or explicit_cuisine
-            return self._reply(
-                f"I could not find a safe {wanted} option"
-                + (f" in {city}" if city else "")
-                + " for your profile in the data, so I have not "
-                  "suggested something unrelated instead. Try another "
-                  "city or dish. I will always show a preview and ask "
-                  "you to confirm before ordering." + clamped_note,
-                "search", restaurants=[], dishes=[], mood=mood)
+            result = self._absent_reply(wanted, city, clamped_note)
+            result["mood"] = mood
+            return result
         if not dishes and not want_dessert:
             dishes = collect(use_term=False)
         if want_dessert and not dishes:
             session["last_restaurants"] = []
             session["last_dishes"] = []
-            return self._reply(
-                "I could not find a safe dessert"
-                + (f" under Rs {budget}" if budget and effective_budget
-                   else "")
-                + (f" in {city}" if city else "")
-                + " for your profile in the data, so I have not suggested "
-                  "a savoury dish instead. Try another city, or ask me "
-                  "for a meal and I will find safe options."
-                + clamped_note,
-                "search", restaurants=[], dishes=[], mood=mood)
+            result = self._absent_reply(
+                "dessert", city, clamped_note,
+                budget=budget if effective_budget else None)
+            result["mood"] = mood
+            return result
         if dishes:
             # Text/cards sync: only name restaurants that actually
             # supplied a suggested dish.
@@ -709,6 +874,9 @@ class Genie:
                 restaurants = synced
         session["last_restaurants"] = restaurants
         session["last_dishes"] = dishes
+        if dishes:
+            session["search_rotation"] = \
+                session.get("search_rotation", 0) + 1
 
         if not restaurants:
             return self._reply(
@@ -716,23 +884,21 @@ class Genie:
                 "your profile" + (f" in {city}" if city else "")
                 + ". Try another city or cuisine." + clamped_note,
                 "search", restaurants=[], dishes=[])
+        # Short reply: cards carry names/prices/photos; no numbered dump.
+        sync_line = ""
+        if dishes and (params.get("spicy") or mood == "spicy"):
+            sync_line = (f"Spiciest first: {dishes[0]['name']} "
+                         f"(spice {dishes[0]['spice_level']}/5).")
+        elif dishes and (params.get("light") or mood == "light"):
+            sync_line = (f"Lightest first: {dishes[0]['name']} "
+                         f"(spice {dishes[0]['spice_level']}/5).")
         lines = ([MOODS[mood]["reason"]] if mood in MOODS else []) + \
-            [f"Safe options for your profile"
-                 + (f" in {city}" if city else "") + ":"
-                 + clamped_note + fallback_note]
-        for i, r in enumerate(restaurants, 1):
-            eta = f", about {r['eta_minutes']} min" if r["eta_minutes"] else ""
-            lines.append(f"{i}. {r['name']} - {r['cuisine']}, "
-                         f"rating {r['rating']}{eta}")
-        if dishes:
-            lines.append("Dishes you can add:")
-            lines.extend(self._dish_lines(dishes))
-            lines.append("Reply 'add 1' to add one, or "
-                         "'menu 1' to see a full menu. I will always show "
-                         "a preview and ask you to confirm before ordering.")
-        else:
-            lines.append("Reply 'menu 1' to see a menu. I will always show "
-                         "a preview and ask you to confirm before ordering.")
+            ([sync_line] if sync_line else []) + [
+            f"Here are safe picks"
+            + (f" in {city}" if city else "")
+            + " - tap Add on a card, or View menu. "
+              "I'll show a preview and ask you to confirm before ordering."
+            + clamped_note + fallback_note]
         return self._reply("\n".join(lines), "search",
                            restaurants=restaurants, dishes=dishes,
                            mood=mood)
@@ -763,7 +929,9 @@ class Genie:
                     message + ". Reply 'replace cart' to start a new cart "
                     "with this dish, or keep your current cart.",
                     "replace_blocked", cart=self.store.view_cart(user_id))
-            return self._reply("I could not add that: " + message,
+            friendly = re.sub(r"\b[DR]\d{3,4}\b", "that dish", message)
+            friendly = friendly.replace("replace_cart", "starting a new cart")
+            return self._reply("I could not add that: " + friendly,
                                "add_blocked", cart=self.store.view_cart(user_id))
         session["pending_add"] = None
         session["pending_preview"] = None  # cart changed; preview again
@@ -911,6 +1079,10 @@ class Genie:
             for key in ("spicy", "light"):
                 if intent.get(key) is True:
                     params[key] = True
+            if re.search(r"\b(spicy|spice|kick)\b", text):
+                params["spicy"] = True
+            if re.search(r"\b(light|healthy|fresh)\b", text):
+                params["light"] = True
             if isinstance(intent.get("extra_allergens"),
                           (str, list, tuple)):
                 params["extra_allergens"] = intent["extra_allergens"]
@@ -924,6 +1096,15 @@ class Genie:
                 if fallback is not None and fallback.get("dishes"):
                     return fallback
             if result["dishes"] or result["restaurants"]:
+                # Text/card sync: drop an LLM intro naming a dish that
+                # is not on the cards actually shown.
+                shown = {d["name"].lower().split(" (")[0]
+                         for d in result["dishes"]}
+                known = {d["name"].lower().split(" (")[0]
+                         for d in self.store.dishes.values()}
+                if intro and any(name in intro.lower()
+                                 for name in known - shown):
+                    intro = ""
                 # Cards carry the detail in the UI; keep the bubble short.
                 result["reply"] = intro or (
                     "Here are safe options for you - tap Add on any dish "
@@ -933,6 +1114,18 @@ class Genie:
             return result
 
         if action == "add":
+            # No auto-add: the USER must actually ask to add/order.
+            # "Budget treat please" is a search, never an add.
+            choosing = re.search(
+                r"\b(add|order|get me|put|take)\b", text) or (
+                re.search(r"\b(first|second|third|last|that|this)\b[^.]*\bone\b",
+                          text) and not self._detect_mood(text))
+            if not choosing:
+                fallback = self._deterministic_fallback(
+                    user_id, message, text, "")
+                if fallback is not None:
+                    return fallback
+                return self._search(user_id, profile, text)
             # Only a dish already suggested in this chat can be added.
             # An invented dish id/index from the LLM is refused.
             dish = None
@@ -1056,7 +1249,7 @@ class Genie:
             return ["Confirm large", "Something light"]
         # Empty-cart preview / refusals / chat: discovery chips only,
         # never a Preview chip with nothing to preview.
-        return ["Biryani under 300", "Something light", "Dessert under 200"]
+        return ["Something light", "Comfort food", "Show my cart"]
 
     # --- main entry -------------------------------------------------------------
     def handle(self, user_id, message):
@@ -1105,6 +1298,12 @@ class Genie:
                         "replace cart", "cheaper options",
                         "something spicy", "something light", "show my cart",
                         "preview my order", "track my order",
+                        "budget treat please", "i need a spicy kick",
+                        "light and healthy mood please",
+                        "i'm celebrating today", "comfort food",
+                        "something light", "show me biryani food")
+                    or re.match(r"^(remove|delete)\b", text)
+                    or text in (
                         "add something sweet", "something sweet",
                         "dessert under 200")
             or "status" in text or text.startswith("track")
@@ -1303,14 +1502,25 @@ class Genie:
             cap = min((d["price"] for d in last), default=300)
             result = self._search(
                 user_id, profile, text,
-                params={"budget": max(120, int(cap * 0.9)),
-                        "strict_budget": True})
+                params={"budget": int(cap) - 1, "strict_budget": True})
+            result["dishes"] = sorted(
+                (d for d in result["dishes"] if d["price"] < cap),
+                key=lambda d: d["price"])
             if not result["dishes"]:
+                session["last_dishes"] = last
+                result["restaurants"] = session["last_restaurants"]
                 result["reply"] = (
-                    "I could not find anything safe cheaper than "
-                    f"{_money(cap)} for your profile, so I have not "
-                    "shown pricier dishes as 'cheaper'.")
-                result["restaurants"] = []
+                    f"Those are already the cheapest safe picks at "
+                    f"{_money(cap)} - nothing safe is cheaper for your "
+                    "profile, so I have not shown pricier dishes as "
+                    "'cheaper'.")
+                result["dishes"] = last
+                result["suggestions"] = ["Something light",
+                                         "Show my cart"]
+            else:
+                session["last_dishes"] = result["dishes"]
+                result["reply"] = (
+                    f"Cheaper than {_money(cap)}: " + result["reply"])
             return result
         if text == "something spicy":
             return self._search(user_id, profile, text,
@@ -1321,6 +1531,11 @@ class Genie:
         if text in ("preview", "checkout", "check out", "show preview",
                     "order summary", "place order preview",
                     "preview my order"):
+            if session.get("pending_preview"):
+                preview = session["pending_preview"]
+                return self._reply(
+                    "Your preview is already ready - confirm or cancel it.",
+                    "preview", preview=preview)
             try:
                 preview = self.store.preview_order(user_id)
             except StoreError as exc:
@@ -1356,6 +1571,38 @@ class Genie:
             # Actual contents/empty, always - never a mood question.
             cart = self.store.view_cart(user_id)
             return self._reply(self._cart_text(cart), "cart", cart=cart)
+
+        if re.match(r"^(remove|delete)\b", text) and "cart" not in text:
+            cart = self.store.view_cart(user_id)
+            if not cart["items"]:
+                return self._reply(
+                    "Your cart is already empty - nothing to remove.",
+                    "cart", cart=cart)
+            target = None
+            ordinals = {"first": 0, "second": 1, "third": 2}
+            for word, idx in ordinals.items():
+                if word in text and idx < len(cart["items"]):
+                    target = cart["items"][idx]
+            if target is None:
+                num = re.search(r"\b(\d+)\b", text)
+                if num and 1 <= int(num.group(1)) <= len(cart["items"]):
+                    target = cart["items"][int(num.group(1)) - 1]
+            if target is None:
+                target = next((i for i in cart["items"]
+                               if i["name"].lower().split(" (")[0] in text),
+                              None)
+            if target is None and len(cart["items"]) == 1:
+                target = cart["items"][0]
+            if target is None:
+                return self._reply(
+                    "Which item shall I remove? Say 'remove 1' or tap "
+                    "the x on the cart bar.", "clarifying",
+                    clarifying_question=True, cart=cart)
+            cart = self.store.remove_from_cart(user_id, target["dish_id"])
+            session["pending_preview"] = None
+            return self._reply(
+                f"Removed {target['name']}.\n" + self._cart_text(cart),
+                "cart", cart=cart)
 
         if text in ("clear cart", "empty cart"):
             cart = self.store.clear_cart(user_id)
@@ -1414,8 +1661,24 @@ class Genie:
             except ValueError as exc:
                 return self._reply(str(exc), "menu_blocked")
             restaurant = menu["restaurant"]
-            dishes = [{**d, "restaurant_name": restaurant["name"]}
-                      for d in menu["dishes"][:10]]
+            centre = core.CITY_CENTRES.get(
+                str(profile["address"]["city"]).lower())
+            dishes, seen_base, seen_photo = [], set(), set()
+            for d in sorted(menu["dishes"], key=lambda x: x["price"]):
+                base = d["name"].split(" (")[0].strip().lower()
+                photo = str(d.get("image_url") or "").split("?")[0]
+                if base in seen_base or (photo and photo in seen_photo):
+                    continue
+                seen_base.add(base)
+                if photo:
+                    seen_photo.add(photo)
+                eta = None
+                if centre and restaurant.get("is_open"):
+                    eta, _dist = core.estimate_eta_minutes(
+                        self.store.restaurants[restaurant_id],
+                        d["prep_minutes"], centre[0], centre[1])
+                dishes.append({**d, "eta_minutes": eta,
+                               "restaurant_name": restaurant["name"]})
             session["last_dishes"] = dishes
             session["last_restaurants"] = [restaurant]
             if not restaurant["can_order"]:
@@ -1439,9 +1702,13 @@ class Genie:
                     r"\badd\s+(d\d{4}|\d+|it|that|this|the)\b", text)):
             dish_id = self._resolve_dish(session, text)
             if not dish_id:
-                return self._reply("Which dish? Search or open a menu "
-                                   "first, then reply 'add 1' or tap Add.",
-                                   "clarifying", clarifying_question=True)
+                return self._reply(
+                    "I do not have a dish list to add from yet - search "
+                    "first (try 'biryani' or 'something light'), then "
+                    "say 'add the first one' or tap Add on a card. "
+                    "Nothing was added.",
+                    "clarifying", clarifying_question=True,
+                    cart=self.store.view_cart(user_id))
             quantity = 1
             qty_match = re.search(r"\badd\s+(\d+)\s*x\b", text) or \
                 re.search(r"\bx\s*(\d+)\b", text)
@@ -1452,10 +1719,8 @@ class Genie:
         if text in ("help", "hi", "hello", "hey", "hello genie",
                     "hi genie", "hey genie"):
             return self._reply(
-                "Hi, I am Genie. Tell me a cuisine, dish or city, like "
-                "'biryani in Hyderabad under 300'. Then 'add 1', 'cart', "
-                "'preview', and 'confirm' - I never order without your "
-                "confirm.", "help")
+                "Hi! Hungry? Tell me a craving - biryani, dosa, "
+                "something light - and I'll find safe picks.", "help")
         if text in ("thanks", "thank you", "thanks genie",
                     "thank you genie"):
             return self._reply(
@@ -1507,6 +1772,36 @@ class Genie:
                                + result["reply"])
             return result
 
+        # Diet switch taps: never a hard block. The user chooses.
+        pending_switch = session.get("pending_diet_switch")
+        if text in ("switch to non-veg", "switch to non veg",
+                    "switch profile to non-veg", "yes switch",
+                    "switch to egg", "switch profile to egg"):
+            target = "egg" if "egg" in text else "any"
+            original = (pending_switch or {}).get("original") or "biryani"
+            session["pending_diet_switch"] = None
+            profile = self.store.set_profile(user_id, diet=target)
+            result = self._search(user_id, profile, original)
+            if result.get("dishes"):
+                result["dishes"].sort(key=lambda d: 0 if original in d["name"].lower() else 1)
+                session["last_dishes"] = result["dishes"]
+            label = "eggetarian" if target == "egg" else "non-veg"
+            result["reply"] = (f"Done - profile switched to {label}. "
+                               + result["reply"])
+            result["profile"] = profile
+            return result
+        if text.startswith("keep ") and "alternatives" in text:
+            original = (pending_switch or {}).get("original") or "biryani"
+            session["pending_diet_switch"] = None
+            alt_text = re.sub(r"\b(chicken|mutton|fish|prawn|prawns|shrimp|crab|egg)\b",
+                              "veg", original)
+            if "biryani" in original and "biryani" not in alt_text:
+                alt_text += " biryani"
+            result = self._search(user_id, profile, alt_text)
+            result["reply"] = ("Keeping your profile as is - here are "
+                               "biryani-like safe picks. " + result["reply"])
+            return result
+
         # Vague requests get one clarifying question, never a guess-order.
         vague = self._detect_mood(text) is None and (
             text in ("something nice", "something", "anything",
@@ -1521,13 +1816,43 @@ class Genie:
                 "'biryani under 300'.", "clarifying",
                 clarifying_question=True)
 
-        # A requested dish that breaks the profile: refuse + safe options.
+        # A requested dish that breaks the profile: offer a switch with
+        # tap buttons + like-for-like alternatives, never a hard block.
         conflict = self._conflict(text, profile)
         if conflict:
-            result = self._search(user_id, profile, "food")
+            diet = normalise_diet(profile["diet"])
+            is_diet_conflict = diet in ("veg", "jain", "vegan") and (
+                any(re.search(r"\b" + re.escape(w) + r"\b", text)
+                    for w in NONVEG_WORDS if w not in ("nonveg", "non veg", "non-veg"))
+                or re.search(r"\begg\b", text))
+            alt_text = re.sub(r"\b(chicken|mutton|fish|prawn|prawns|shrimp|crab|egg)\b",
+                              "veg", text)
+            if not any(term in alt_text for term in FOOD_TERMS):
+                alt_text = "biryani" if "biryani" in text else "food"
+            result = self._search(user_id, profile, alt_text)
+            if is_diet_conflict:
+                egg_only = bool(re.search(r"\begg\b", text)) and not any(
+                    re.search(r"\b" + w + r"\b", text)
+                    for w in ("chicken", "mutton", "fish", "prawn", "crab"))
+                target_label = "egg" if egg_only else "non-veg"
+                session["pending_diet_switch"] = {
+                    "target": "egg" if egg_only else "any",
+                    "original": text}
+                result["action"] = "diet_switch_offer"
+                result["reply"] = (
+                    f"Your profile is {profile['diet']}, so I can't add "
+                    f"that yet. Switch to {target_label}, or keep "
+                    f"{profile['diet']}?"
+                    + (" Meanwhile, here are safe biryani-like picks:"
+                       if result.get("dishes") else
+                       " No safe biryani-like picks in this city."))
+                result["suggestions"] = [
+                    f"Switch to {target_label}",
+                    f"Keep {profile['diet']}, show alternatives"]
+                return result
             result["action"] = "refused_with_alternative"
             result["reply"] = ("Sorry, " + conflict + ". Here are safe "
-                               "alternatives instead:\n" + result["reply"])
+                               "alternatives instead. " + result["reply"])
             return result
 
         # Large orders are asked about again before anything is added.

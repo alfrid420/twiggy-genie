@@ -217,7 +217,8 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
                  allergens: Optional[AllergenInput] = None,
                  max_price: Optional[StrictInt] = None,
                  min_rating: Optional[float] = None,
-                 max_spice_level: Optional[StrictInt] = None) -> dict:
+                 max_spice_level: Optional[StrictInt] = None,
+                 category: Optional[str] = None) -> dict:
         """Menu for one restaurant, filtered to dishes safe for your
         profile. Overrides can only narrow your profile. A closed
         restaurant returns can_order false."""
@@ -228,7 +229,8 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
         return core.get_menu(
             restaurant_id, diet=diet, allergens=allergens,
             max_price=_cap_to_budget(profile, max_price),
-            min_rating=min_rating, max_spice_level=max_spice_level)
+            min_rating=min_rating, max_spice_level=max_spice_level,
+            category=category)
 
     @mcp.tool()
     def add_to_cart(dish_id: str, quantity: StrictInt = 1,
@@ -357,7 +359,9 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
                max_dish_price: Optional[int] = None,
                min_rating: Optional[float] = None,
                max_price_band: Optional[int] = None,
-               open_only: bool = True, limit: int = 10):
+               open_only: bool = True, limit: int = 10,
+               user_lat: Optional[float] = None,
+               user_lng: Optional[float] = None):
         profile = store.get_profile(user_id)
         # Overrides may only narrow the profile, never widen it.
         diet, allergen_list = clamp_to_profile(
@@ -371,14 +375,18 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
                 city=city or profile["address"]["city"], cuisine=cuisine, query=query,
                 diet=diet, allergens=allergen_list,
                 max_dish_price=max_dish_price, min_rating=min_rating,
-                max_price_band=max_price_band, open_only=open_only, limit=limit)
+                max_price_band=max_price_band, open_only=open_only, limit=limit,
+                user_lat=user_lat, user_lng=user_lng)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/restaurants/{restaurant_id}/menu")
     def menu(restaurant_id: str, user_id: str = Depends(current_user),
              diet: Optional[str] = None, allergens: Optional[list[str]] = Query(None),
-             max_price: Optional[int] = None):
+             max_price: Optional[int] = None,
+             min_rating: Optional[float] = None,
+             max_spice_level: Optional[int] = None,
+             category: Optional[str] = None):
         profile = store.get_profile(user_id)
         diet, allergen_list = clamp_to_profile(
             profile["diet"], profile["allergens"], diet=diet,
@@ -388,7 +396,8 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
         try:
             return core.get_menu(
                 restaurant_id, diet=diet, allergens=allergen_list,
-                max_price=max_price)
+                max_price=max_price, min_rating=min_rating,
+                max_spice_level=max_spice_level, category=category)
         except ValueError as exc:
             status = 404 if str(exc).startswith("restaurant not found") else 400
             raise HTTPException(status_code=status, detail=str(exc))

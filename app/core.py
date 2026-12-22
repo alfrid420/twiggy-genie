@@ -51,7 +51,57 @@ def load_restaurants(data_dir=None):
 
 
 def load_dishes(data_dir=None):
+    """Exactly the official seed dishes (D0001-D3000), unmodified."""
     return load_json("dishes.json", data_dir)
+
+
+def load_supplemental_dishes(data_dir=None):
+    """Documented S0001-S0060 dessert/soup extension; see
+    data/SUPPLEMENTAL.md. Kept separate so official IDs/counts and
+    seed files are never rewritten."""
+    path = os.path.join(data_dir or DATA_DIR, "supplemental_dishes.json")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_catalog_dishes(data_dir=None):
+    """Orderable catalog: official seed + labelled supplemental menu."""
+    return load_dishes(data_dir) + load_supplemental_dishes(data_dir)
+
+
+# Derived groupings over dish names. Official dishes have no category
+# field; supplemental dishes carry an explicit category (checked first
+# in dish_matches_category). Derived terms cover official names plus
+# the documented supplemental dessert/soup names.
+_DERIVED_CATEGORY_TERMS = {
+    "dessert": ("rasmalai", "gulab jamun", "chocolate brownie",
+                "fruit custard", "peanut chikki", "sorbet", "payasam",
+                "baked yogurt", "chocolate mousse", "cream cup"),
+    "soup": ("soup",),
+    "snack": ("chaat", "pav bhaji", "vada pav", "bhel puri",
+              "pani puri", "dabeli", "medu vada", "aloo paratha"),
+    "breakfast": ("idli", "dosa", "upma", "aloo paratha", "medu vada"),
+    "salad": ("salad",),
+    "biryani": ("biryani",),
+    "chinese": ("noodles", "fried rice", "manchurian", "kung pao"),
+}
+
+
+def dish_matches_category(dish, category, cuisine=None):
+    wanted = str(category or "").strip().lower()
+    if not wanted:
+        return True
+    if str(dish.get("category") or "").strip().lower() == wanted:
+        return True
+    if cuisine and cuisine.strip().lower() == wanted:
+        return True
+    name = str(dish.get("name") or "").lower()
+    terms = _DERIVED_CATEGORY_TERMS.get(wanted)
+    if terms:
+        return any(term in name for term in terms)
+    return wanted in name
 
 
 def load_intents(data_dir=None):
@@ -182,7 +232,7 @@ def search_restaurants(
     except (ValueError, TypeError) as exc:
         raise ValueError(str(exc))
     restaurants = restaurants if restaurants is not None else load_restaurants()
-    dishes = dishes if dishes is not None else load_dishes()
+    dishes = dishes if dishes is not None else load_catalog_dishes()
 
     dishes_by_restaurant = {}
     for dish in dishes:
@@ -203,12 +253,12 @@ def search_restaurants(
             continue
         if cuisine and r["cuisine"].lower() != str(cuisine).strip().lower():
             continue
+        query_dish_match = False
         if query:
             q = str(query).strip().lower()
             # Match on the filtered name, so poisoned name text is not searchable.
             clean_name = safe_name(r["name"], f"Restaurant {r['id']}")
-            if q not in clean_name.lower() and q not in r["cuisine"].lower():
-                continue
+            query_dish_match = q not in clean_name.lower() and q not in r["cuisine"].lower()
         if max_price_band is not None and r["price_band"] > max_price_band:
             continue
         if min_rating is not None and r["rating"] < min_rating:
@@ -216,6 +266,12 @@ def search_restaurants(
 
         menu = dishes_by_restaurant.get(r["id"], [])
         matching = _matching_dishes(menu, diet, allergens, max_dish_price)
+        if query_dish_match:
+            q = str(query).strip().lower()
+            matching = [d for d in matching if q in d["name"].lower()
+                        or dish_matches_category(d, q, r.get("cuisine"))]
+            if not matching:
+                continue
         # If the user gave food constraints, a restaurant with zero safe
         # dishes is not a useful result.
         if (diet or allergens or max_dish_price is not None) and not matching:
@@ -264,6 +320,7 @@ def get_menu(
     max_price=None,
     min_rating=None,
     max_spice_level=None,
+    category=None,
     restaurants=None,
     dishes=None,
 ):
@@ -277,6 +334,7 @@ def get_menu(
     _validate_non_negative(max_price, "max_price")
     _validate_rating(min_rating)
     _validate_text(diet, "diet")
+    _validate_text(category, "category")
     if max_spice_level is not None and (
             isinstance(max_spice_level, bool)
             or not isinstance(max_spice_level, int)
@@ -284,7 +342,7 @@ def get_menu(
         raise ValueError("max_spice_level must be a whole number between 1 and 5")
     restaurant_id = str(restaurant_id).strip().upper()
     restaurants = restaurants if restaurants is not None else load_restaurants()
-    dishes = dishes if dishes is not None else load_dishes()
+    dishes = dishes if dishes is not None else load_catalog_dishes()
 
     restaurant = next((r for r in restaurants if r["id"] == restaurant_id), None)
     if restaurant is None:
@@ -300,6 +358,9 @@ def get_menu(
         if min_rating is not None and dish["rating"] < min_rating:
             continue
         if max_spice_level is not None and dish["spice_level"] > max_spice_level:
+            continue
+        if category and not dish_matches_category(
+                dish, category, restaurant.get("cuisine")):
             continue
         if not dish_is_safe(dish, diet=diet, allergens=allergens)[0]:
             continue

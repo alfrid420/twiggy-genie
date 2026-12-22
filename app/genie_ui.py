@@ -24,7 +24,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
          Helvetica, Arial, sans-serif; margin: 0; background: var(--bg);
          color: var(--ink); -webkit-font-smoothing: antialiased; }
-  main { max-width: 960px; margin: 0 auto; padding: 0 16px 180px; }
+  main { max-width: 960px; margin: 0 auto; padding: 0 16px 220px; }
   button { background: var(--accent); color: #fff; border: 1px solid var(--accent);
            border-radius: 8px; padding: 10px 18px; font-size: 15px;
            font-weight: 600; cursor: pointer; }
@@ -84,7 +84,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   #composer { box-shadow: 0 -4px 18px rgba(28,28,28,.07); }
   .liveDot { width: 10px; height: 10px; border-radius: 50%; flex: none;
              background: #4ade80; animation: blink 1.2s infinite; }
-  #samples { display: grid; gap: 14px;
+  #samples { display: grid; gap: 14px; padding-bottom: 28px;
              grid-template-columns: repeat(auto-fill,minmax(200px,1fr)); }
   #samples:empty { display: none; }
   .card { background: var(--surface); border: 1px solid var(--line);
@@ -99,7 +99,7 @@ GENIE_PAGE = """<!DOCTYPE html>
                               border-color: var(--accent); }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   #chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 2px; }
-  #log { display: flex; flex-direction: column; gap: 12px; }
+  #log { display: flex; flex-direction: column; gap: 12px; padding-bottom: 28px; }
   .msg { white-space: pre-wrap; padding: 12px 16px; border-radius: 16px;
          max-width: 85%; line-height: 1.55; font-size: 15px; }
   .me { align-self: flex-end; background: var(--ink); color: #fff;
@@ -114,7 +114,8 @@ GENIE_PAGE = """<!DOCTYPE html>
   .typing span:nth-child(3) { animation-delay: .4s; }
   @keyframes blink { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
   .cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(210px,1fr));
-           gap: 14px; align-self: stretch; }
+           gap: 14px; align-self: stretch; padding-bottom: 28px;
+           margin-bottom: 8px; }
   .dish, .rest { background: var(--surface); color: var(--ink);
                  border: 1px solid var(--line); border-radius: var(--radius);
                  padding: 12px; box-shadow: var(--shadow); }
@@ -225,7 +226,6 @@ GENIE_PAGE = """<!DOCTYPE html>
         category visuals.</small></div>
       <div id="moodChips"></div>
       <div class="actions">
-        <button id="heroTalk" title="Talk live with Genie">Talk live</button>
         <span id="dietToggle" role="group" aria-label="Diet">
           <button id="dietVeg" class="dietBtn active">Veg</button><button
             id="dietNonveg" class="dietBtn">Non-veg</button></span>
@@ -261,7 +261,7 @@ GENIE_PAGE = """<!DOCTYPE html>
         <input id="budget" type="number" value="1000" min="1" max="100000" required>
         <div id="budgetError" class="meta" role="alert" style="color:#b91c1c"></div></div>
     </div>
-    <p><button id="start">Use this profile</button></p>
+    <p><button id="start">Use this profile</button> <button id="profileCancel" class="ghost">Cancel</button></p>
   </section>
 
   <div id="connecting">Connecting to Genie…</div>
@@ -280,7 +280,7 @@ GENIE_PAGE = """<!DOCTYPE html>
 
 <div id="composer">
   <button id="liveTalk" title="Talk live with Genie">Talk live</button>
-  <button id="mic" title="Voice input" aria-label="Voice input">Mic</button>
+  <button id="mic" title="Dictate one message" aria-label="Dictate one message">Dictate</button>
   <input id="text" placeholder="I'm hungry, something spicy under 300…"
          autocomplete="off">
   <button id="send">Send</button>
@@ -329,7 +329,9 @@ async function authFetch(url, options, timeoutMs) {
 function friendlyDetail(detail, fallback) {
   if (!detail || /bearer|token|unauthori[sz]ed/i.test(String(detail)))
     return fallback || 'Reconnecting to Genie - please try that again.';
-  return detail;
+  return String(detail).replace(/\b[DR]\d{3,4}\b/g, 'that item')
+    .replace(/replace_cart/g, 'starting a new cart')
+    .replace(/confirmation_id/g, 'preview');
 }
 async function fetchRetry(url, options, timeoutMs) {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -412,7 +414,8 @@ function dishCard(dish) {
   card.appendChild(el('h3', '', dish.name));
   const dishMeta = el('div', 'meta',
     (dish.restaurant_name || dish.restaurant_id) +
-    ' · ' + dish.prep_minutes + ' min' +
+    (dish.eta_minutes ? ' · ETA about ' + dish.eta_minutes + ' min'
+                      : ' · ' + dish.prep_minutes + ' min prep') +
     (dish.spice_level >= 4 ? ' · Very spicy' : dish.spice_level >= 3 ? ' · Spicy' : ''));
   dishMeta.appendChild(el('span', 'rating', '★ ' + dish.rating));
   card.appendChild(dishMeta);
@@ -421,7 +424,8 @@ function dishCard(dish) {
   }
   const row = el('div', 'addrow');
   row.appendChild(el('span', 'price', 'Rs ' + dish.price));
-  const add = el('button', 'actionBtn', 'Add');
+  const add = el('button', 'actionBtn addBtn', 'Add');
+  add.dataset.dishId = dish.id;
   add.onclick = async () => {
     add.disabled = true;
     const data = await send('add ' + dish.id, 'Add ' + dish.name);
@@ -445,7 +449,7 @@ function restaurantCard(rest) {
   card.appendChild(el('h3', '', rest.name));
   const restMeta = el('div', 'meta',
     rest.cuisine +
-    (rest.eta_minutes ? ' · about ' + rest.eta_minutes + ' min' : '') +
+    (rest.eta_minutes ? ' · ETA from about ' + rest.eta_minutes + ' min' : '') +
     (rest.cheapest_matching_dish_price
       ? ' · dishes from Rs ' + rest.cheapest_matching_dish_price : ''));
   restMeta.appendChild(el('span', 'rating', '★ ' + rest.rating));
@@ -458,10 +462,13 @@ function restaurantCard(rest) {
     menu.textContent = 'Closed';
   } else {
     menu.setAttribute('aria-expanded', 'false');
-    menu.onclick = () => {
+    menu.onclick = async () => {
+      menu.disabled = true;
       menu.textContent = 'Opening menu…';
       menu.setAttribute('aria-expanded', 'true');
-      send('menu ' + rest.id, 'View menu at ' + rest.name);
+      await send('menu ' + rest.id, 'View menu at ' + rest.name);
+      menu.disabled = false;  // never stuck on Opening
+      menu.textContent = 'View menu';
     };
   }
   row.appendChild(menu);
@@ -484,6 +491,18 @@ function renderCards(data, voiceTurn) {
   }
   const dishes = data.action === 'closed_restaurant' ? []
     : data.dishes || (data.menu && data.menu.dishes) || [];
+  const seenNames = new Set();
+  const seenPhotos = new Set();
+  const shown = dishes.filter(d => {
+    const key = d.name.split('(')[0].trim().toLowerCase();
+    const photo = String(d.image_url || '').split('?')[0];
+    if (seenNames.has(key) || (photo && seenPhotos.has(photo)))
+      return false;  // no duplicate dish, no repeated photo
+    seenNames.add(key);
+    if (photo) seenPhotos.add(photo);
+    return true;
+  }).slice(0, voiceTurn ? 3
+    : (data.action === 'menu' ? 25 : 6));
   let menuHead = null;
   if (data.action === 'menu' || data.action === 'closed_restaurant') {
     const rest = (data.menu && data.menu.restaurant) || {};
@@ -491,25 +510,15 @@ function renderCards(data, voiceTurn) {
     head.id = 'menuSection';
     head.appendChild(el('strong', '',
       'Menu' + (rest.name ? ' · ' + rest.name : '')));
-    head.appendChild(el('div', 'meta', dishes.length
-      ? dishes.length + ' safe dishes for your profile - tap Add.'
+    head.appendChild(el('div', 'meta', shown.length
+      ? shown.length + ' safe dishes for your profile - tap Add.'
       : 'No safe dishes here for your profile right now.'));
     log.appendChild(head);
     menuHead = head;
   }
-  if (dishes.length) {
+  if (shown.length) {
     const grid = el('div', 'cards');
-    const seenNames = new Set();
-    const seenPhotos = new Set();
-    dishes.filter(d => {
-      const key = d.name.split('(')[0].trim().toLowerCase();
-      const photo = String(d.image_url || '').split('?')[0];
-      if (seenNames.has(key) || (photo && seenPhotos.has(photo)))
-        return false;  // no duplicate dish, no repeated photo
-      seenNames.add(key);
-      if (photo) seenPhotos.add(photo);
-      return true;
-    }).slice(0, voiceTurn ? 3 : 6).forEach(d => grid.appendChild(dishCard(d)));
+    shown.forEach(d => grid.appendChild(dishCard(d)));
     log.appendChild(grid);
   }
   if (data.action === 'menu' || data.action === 'closed_restaurant') {
@@ -529,7 +538,17 @@ function syncCartSpace() {
     ? (cartBar.offsetHeight + 110) + 'px' : '';
 }
 window.addEventListener('resize', syncCartSpace);
+function syncAddedButtons(cart) {
+  const inCart = new Set(((cart && cart.items) || [])
+    .map(i => i.dish_id));
+  document.querySelectorAll('.addBtn').forEach(b => {
+    const added = inCart.has(b.dataset.dishId);
+    b.textContent = added ? 'Added' : 'Add';
+    b.disabled = added;
+  });
+}
 function renderCart(cart) {
+  syncAddedButtons(cart);
   if (!cart || !cart.items || !cart.items.length) {
     lastCart = null;
     cartBar.className = '';
@@ -610,6 +629,16 @@ async function cartQty(dishId, quantity, confirmBudget) {
     }
     const cart = data.items ? data : data.cart;
     renderCart(cart);
+    // Chips must match the cart after remove/qty, never stale.
+    renderChips(cart && cart.items && cart.items.length
+      ? ['Preview my order', 'Add something sweet']
+      : ['Something light', 'Comfort food', 'Show my cart']);
+    if (!cart || !cart.items || !cart.items.length) {
+      document.querySelectorAll('.previewCard')
+        .forEach(c => c.remove());
+      addMsg('Cart is empty now. Tell me what you feel like eating.',
+             'genie');
+    }
     if (cart && cart.budget_warning) {
       addMsg('Note: ' + cart.budget_warning, 'genie');
     }
@@ -619,7 +648,8 @@ async function cartQty(dishId, quantity, confirmBudget) {
 }
 function renderPreview(preview) {
   if (!preview) return;
-  const card = el('div', 'card');
+  document.querySelectorAll('.previewCard').forEach(c => c.remove());
+  const card = el('div', 'card previewCard');
   card.appendChild(el('strong', '', 'Order preview · ' + preview.restaurant_name));
   const lines = el('div', 'meta');
   preview.items.forEach(item => lines.appendChild(el('div', '',
@@ -635,10 +665,10 @@ function renderPreview(preview) {
   }
   card.appendChild(lines);
   const row = el('div', 'addrow');
-  const confirm = el('button', 'actionBtn', 'Confirm order');
+  const confirm = el('button', 'actionBtn confirmBtn', 'Confirm order');
   confirm.onclick = () => send(preview.requires_budget_confirmation
     ? 'confirm order budget' : 'confirm', 'Confirm order');
-  const cancel = el('button', 'ghost actionBtn', 'Cancel');
+  const cancel = el('button', 'ghost actionBtn cancelBtn', 'Cancel');
   cancel.onclick = () => send('cancel');
   row.append(confirm, cancel);
   card.appendChild(row);
@@ -656,7 +686,8 @@ function renderOrder(order) {
   card.dataset.orderId = order.order_id;
   card.appendChild(el('strong', '',
     'Order ' + order.order_id + ' · ' + (order.restaurant_name || '') +
-    ' · Rs ' + order.total));
+    ' · Rs ' + order.total +
+    (order.eta_minutes ? ' · ETA about ' + order.eta_minutes + ' min' : '')));
   const steps = el('div', 'steps');
   const current = Math.max(0, STAGES.indexOf(order.status));
   STAGES.forEach((stage, i) => {
@@ -667,7 +698,15 @@ function renderOrder(order) {
   });
   card.appendChild(steps);
   const refresh = el('button', 'ghost actionBtn', 'Refresh status');
-  refresh.onclick = () => send('track my order', 'Refresh status');
+  refresh.onclick = async () => {
+    refresh.disabled = true;
+    refresh.textContent = 'Refreshing…';
+    await send('track my order', 'Refresh status');
+    if (refresh.isConnected) {  // not replaced: usable again
+      refresh.disabled = false;
+      refresh.textContent = 'Refresh status';
+    }
+  };
   card.appendChild(refresh);
   log.appendChild(card);
   scrollDown();
@@ -738,11 +777,33 @@ function renderMoodChips() {
   const box = document.getElementById('moodChips');
   box.replaceChildren();
   box.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px';
-  [['Comfort', "I'm feeling low, need comfort food"],
+  // Cuisines that really exist in the selected city, plus Dessert/Soup
+  // chips backed by the documented supplemental menu in every city.
+  // Juice/cake/continental remain absent, so they get no chip.
+  const cityCuisines = {
+    'Bengaluru': ['Desserts', 'North Indian', 'Street Food', 'Chinese',
+                  'South Indian'],
+    'Mumbai': ['Healthy', 'South Indian', 'Biryani', 'Seafood',
+               'Street Food', 'Chinese'],
+    'Delhi': ['Street Food', 'Chinese', 'North Indian', 'Desserts',
+              'Seafood', 'Healthy'],
+    'Hyderabad': ['Biryani', 'South Indian', 'Seafood', 'Healthy'],
+    'Chennai': ['Biryani', 'South Indian', 'Healthy', 'Seafood',
+                'North Indian', 'Chinese'],
+    'Pune': ['Chinese', 'North Indian', 'Street Food', 'Desserts',
+             'South Indian']
+  };
+  const city = document.getElementById('city').value;
+  const chips = [['Comfort', "I'm feeling low, need comfort food"],
    ['Celebrate', "I'm celebrating today!"],
    ['Light & healthy', 'Light and healthy mood please'],
    ['Spicy kick', 'I need a spicy kick'],
-   ['Budget treat', 'Budget treat please']].forEach(([label, said]) => {
+   ['Budget treat', 'Budget treat please'],
+   ['Dessert under 200', 'dessert under 200'],
+   ['Soup', 'soup']];
+  (cityCuisines[city] || []).forEach(cuisine =>
+    chips.push([cuisine, 'Show me ' + cuisine.toLowerCase() + ' food']));
+  chips.forEach(([label, said]) => {
     const chip = el('button', 'chip', label);
     chip.onclick = () => send(said);
     box.appendChild(chip);
@@ -763,7 +824,8 @@ async function send(message, displayText, voiceTurn) {
   if (voiceTurn && liveMode) setLiveStatus('Thinking', '');
   // Stale Add/View menu/Confirm/Refresh buttons from earlier replies
   // are disabled; only the newest cards stay tappable.
-  document.querySelectorAll('#log button.actionBtn')
+  document.querySelectorAll(
+    '#log button.addBtn, #log button.confirmBtn, #log button.cancelBtn')
     .forEach(b => { b.disabled = true; });
   document.getElementById('send').disabled = true;
   addMsg(displayText || message, 'me');
@@ -782,6 +844,11 @@ async function send(message, displayText, voiceTurn) {
     if (data.preview) renderPreview(data.preview);
     if (data.order) renderOrder(data.order);
     if (data.action === 'order_placed') renderCart(null);
+    if (data.action === 'cancelled') {
+      document.querySelectorAll('.previewCard')
+        .forEach(c => c.remove());
+      if (data.cart) renderCart(data.cart);
+    }
     renderChips(data.suggestions);
     if (liveMode && data.reply) speak(voiceSummary(data));
     else if (liveMode) { setLiveStatus('Listening', 'listening'); scheduleListen(250); }
@@ -809,28 +876,33 @@ async function loadSamples() {
     if (mySeq !== samplesSeq) return;  // stale diet toggle result
     const box = document.getElementById('samples');
     box.replaceChildren();
-    let shown = 0;
+    const candidates = [];
     const usedPhotos = new Set();
     const usedNames = new Set();
     for (const rest of (search.restaurants || search || [])) {
-      if (shown >= 6) break;
       const menu = await (await authFetch(
         '/api/restaurants/' + rest.id + '/menu?max_price=' + budget)).json();
       const withinBudget = (menu.dishes || [])
         .filter(dish => dish.price <= budget)
         .sort((a, b) => a.price - b.price);
       for (const dish of withinBudget) {
-        if (shown >= 6) break;
+        // Dedupe Regular/Large/Combo variants by base dish name.
         const nameKey = dish.name.split('(')[0].trim().toLowerCase();
         if (usedPhotos.has(dish.image_url) || usedNames.has(nameKey)) continue;
         usedPhotos.add(dish.image_url);
         usedNames.add(nameKey);
         dish.restaurant_name = rest.name;
-        box.appendChild(dishCard(dish));
-        shown++;
+        candidates.push(dish);
       }
     }
-    if (!shown) {
+    // Rotate picks by day + reload so safe picks surface more of the
+    // real menu instead of the same cheapest six every time.
+    const shift = candidates.length
+      ? (new Date().getDate() + mySeq) % candidates.length : 0;
+    if (mySeq !== samplesSeq) return;  // diet toggled meanwhile
+    const rotated = candidates.slice(shift).concat(candidates.slice(0, shift));
+    rotated.slice(0, 6).forEach(dish => box.appendChild(dishCard(dish)));
+    if (!candidates.length) {
       box.appendChild(el('div', 'meta',
         'No safe picks within your Rs ' + budget + ' budget right now. ' +
         'Raise the budget in your profile, or ask Genie and it will ' +
@@ -900,12 +972,35 @@ async function startChat(announce) {
   if (announce) {
     addMsg('Profile updated! Tell me what you are craving.', 'genie', true);
   }
-  renderChips(['Biryani under 300', 'Something light', 'Dessert under 200']);
+  renderChips(['Something light', 'Comfort food', 'Show my cart']);
   renderMoodChips();
   loadSamples();
 }
 document.getElementById('start').onclick = () => startChat(true);
+document.getElementById('city').onchange = () => renderMoodChips();
+let profileSnapshot = null;
+function snapshotProfile() {
+  profileSnapshot = {
+    diet: document.getElementById('diet').value,
+    city: document.getElementById('city').value,
+    allergens: document.getElementById('allergens').value,
+    budget: document.getElementById('budget').value};
+}
+document.getElementById('profileCancel').onclick = () => {
+  if (profileSnapshot) {
+    document.getElementById('diet').value = profileSnapshot.diet;
+    document.getElementById('city').value = profileSnapshot.city;
+    document.getElementById('allergens').value =
+      profileSnapshot.allergens;
+    document.getElementById('budget').value = profileSnapshot.budget;
+    document.getElementById('budgetError').textContent = '';
+    renderMoodChips();
+  }
+  // Cancel only closes the panel: safe picks stay exactly as shown.
+  document.getElementById('profileCard').classList.add('hidden');
+};
 function setDiet(diet) {
+  if (document.getElementById('diet').value === diet && token) return;
   document.getElementById('diet').value = diet;
   document.getElementById('dietVeg').classList.toggle(
     'active', diet === 'veg');
@@ -925,6 +1020,7 @@ document.getElementById('profileToggle').onclick = () => {
   const card = document.getElementById('profileCard');
   card.classList.toggle('hidden');
   if (!card.classList.contains('hidden')) {
+    snapshotProfile();
     card.scrollIntoView({behavior: 'smooth', block: 'start'});
   }
 };
@@ -966,6 +1062,7 @@ const avatar = document.getElementById('avatar');
 const liveBar = document.getElementById('liveBar');
 const liveStatus = document.getElementById('liveStatus');
 let recognition = null;
+let oneShot = null;
 let speaking = false;
 let thinking = false;
 let utteranceSeq = 0;
@@ -987,7 +1084,7 @@ function syncLiveSpace() {
 }
 window.addEventListener('resize', syncLiveSpace);
 function setTalkActive(on) {
-  ['liveTalk', 'heroTalk'].forEach(id => {
+  ['liveTalk'].forEach(id => {
     const b = document.getElementById(id);
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -1185,6 +1282,7 @@ async function startLive() {
            'typing works perfectly too.', 'genie');
     return;
   }
+  if (oneShot) { try { oneShot.abort(); } catch (err) {} oneShot = null; }
   liveMode = true;
   noSpeechStreak = 0;
   liveBar.className = 'open';
@@ -1196,22 +1294,25 @@ async function startLive() {
   if (liveMode) listenAgain();
 }
 document.getElementById('liveTalk').onclick = startLive;
-document.getElementById('heroTalk').onclick = startLive;
 // One-shot voice input: interim partials are captions only and must
 // NEVER submit; only a final transcript is sent. Mic button shows a
 // listening indicator and acts as Stop while listening.
-let oneShot = null;
 if (Recognition) {
   const mic = document.getElementById('mic');
   mic.style.display = 'block';
   mic.onclick = async () => {
+    if (liveMode) {  // one voice path at a time, no duplicates
+      setLiveStatus('Live voice is on - tap Talk live to stop it first',
+                    'listening');
+      return;
+    }
     if (oneShot) {  // tap again = Stop, submit nothing partial
       const stop = oneShot; oneShot = null;
       try { stop.abort(); } catch (err) {}
       mic.classList.remove('active');
       mic.setAttribute('aria-pressed', 'false');
-      mic.textContent = 'Mic';
-      mic.setAttribute('aria-label', 'Voice input');
+      mic.textContent = 'Dictate';
+      mic.setAttribute('aria-label', 'Dictate one message');
       setCaption('');
       return;
     }
@@ -1229,8 +1330,8 @@ if (Recognition) {
       if (oneShot === once) oneShot = null;
       mic.classList.remove('active');
       mic.setAttribute('aria-pressed', 'false');
-      mic.textContent = 'Mic';
-      mic.setAttribute('aria-label', 'Voice input');
+      mic.textContent = 'Dictate';
+      mic.setAttribute('aria-label', 'Dictate one message');
     };
     once.onresult = event => {
       let interim = '', finalText = '';

@@ -36,7 +36,7 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 try:
-    from .core import CITY_CENTRES, estimate_eta_minutes, load_dishes, load_restaurants
+    from .core import CITY_CENTRES, estimate_eta_minutes, load_catalog_dishes, load_restaurants
     from .guardrails import (
         KNOWN_ALLERGENS,
         budget_warning,
@@ -46,7 +46,7 @@ try:
         safe_name,
     )
 except ImportError:  # pragma: no cover
-    from core import CITY_CENTRES, estimate_eta_minutes, load_dishes, load_restaurants
+    from core import CITY_CENTRES, estimate_eta_minutes, load_catalog_dishes, load_restaurants
     from guardrails import (
         KNOWN_ALLERGENS,
         budget_warning,
@@ -125,7 +125,7 @@ class TwiggyStore:
         # without touching the dataset files.
         self.restaurants = {r["id"]: dict(r) for r in (restaurants or load_restaurants())}
         self.dishes = {}
-        for dish in (dishes or load_dishes()):
+        for dish in (dishes or load_catalog_dishes()):
             clean = dict(dish)
             clean["allergens"] = list(dish.get("allergens") or [])  # null -> []
             self.dishes[clean["id"]] = clean
@@ -175,6 +175,8 @@ class TwiggyStore:
             if not isinstance(new_name, str):
                 raise StoreError("name must be a string")
             new_name = new_name.strip() or None
+            if new_name and len(new_name) > 100:
+                raise StoreError("name must be at most 100 characters")
         if new_diet is not None:
             if not isinstance(new_diet, str) or normalise_diet(new_diet) is None:
                 raise StoreError(f"unknown diet '{new_diet}' - cannot verify safety")
@@ -184,6 +186,8 @@ class TwiggyStore:
                     or not isinstance(new_budget, (int, float))
                     or not math.isfinite(new_budget) or new_budget <= 0):
                 raise StoreError("budget must be a positive number of rupees")
+            if new_budget > 100000:
+                raise StoreError("budget must be at most Rs 100000")
             if float(new_budget).is_integer():
                 new_budget = int(new_budget)
 
@@ -215,6 +219,12 @@ class TwiggyStore:
                 new_address[field] = value.strip() if field == "city" else value
                 if field == "city" and not new_address[field]:
                     new_address[field] = None
+                elif field == "city":
+                    new_address[field] = new_address[field].title()
+        if new_address.get("city") and new_address["city"].strip().lower() not in CITY_CENTRES:
+            raise StoreError("city must be one of Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune")
+        if new_address.get("line") and len(new_address["line"]) > 300:
+            raise StoreError("address line must be at most 300 characters")
         if (new_address["lat"] is None) != (new_address["lng"] is None):
             raise StoreError("lat and lng must be given together")
         for field, limit in (("lat", 90), ("lng", 180)):

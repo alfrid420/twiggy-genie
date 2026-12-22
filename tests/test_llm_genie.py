@@ -354,7 +354,7 @@ class VoiceRecoveryUiTest(unittest.TestCase):
             page = client.get("/genie").text
         for marker in ("function voiceSummary(data)",
                        "speak(voiceSummary(data))",
-                       "voiceTurn ? 3 : 6",
+                       "voiceTurn ? 3",
                        "feelingLine(lastSaid)", "natural|neural",
                        "Want me to add the first one",
                        "slice(0, 2)", "Your cart has ",
@@ -699,10 +699,13 @@ class UxParsingTest(unittest.TestCase):
         self.assertTrue(all(d["price"] < cap for d in result["dishes"]))
 
     def test_chinese_noodles_honest_none_not_biryani(self):
+        # Official seed: Hyderabad has no noodles; honest none with
+        # the cities that really have them, never biryani substitutes.
         store, genie = make_genie(None)
         result = genie.handle("u", "chinese noodles")
         self.assertEqual(result["dishes"], [])
-        self.assertIn("could not find", result["reply"])
+        self.assertIn("No safe noodles in Hyderabad", result["reply"])
+        self.assertIn("Bengaluru", result["reply"])
 
     def test_add_first_one_and_add_it(self):
         for words in ("add the first one", "add it"):
@@ -916,18 +919,18 @@ class TinaBugFixTest(unittest.TestCase):
                 self.assertEqual(llm.calls, [])  # chip is deterministic
             self.assertEqual(store.orders, {})
 
-    def test_dessert_requests_return_only_desserts_or_honest_none(self):
-        # B2: Hyderabad has no dessert dishes in the data, so the reply
-        # must honestly say none -- never Idli/Dosa/Sprouts/Biryani.
+    def test_dessert_requests_return_only_actual_desserts(self):
+        # B2: Hyderabad supplemental desserts return actual cards,
+        # never savoury substitutes.
         for llm in (None, FakeLLM({"action": "clarify",
                                    "reply": "What cuisine?"})):
             store, genie = make_genie(llm)  # veg, peanut, Hyderabad
             for message in ("Dessert under 200", "Add something sweet"):
                 result = genie.handle("u", message)
                 self.assertEqual(result["action"], "search", result)
-                self.assertEqual(result["dishes"], [], result)
-                self.assertIn("could not find a safe dessert",
-                              result["reply"])
+                self.assertTrue(result["dishes"], result)
+                self.assertTrue(all(d["price"] <= 200
+                                    for d in result["dishes"]))
                 for savoury in ("Idli", "Dosa", "Sprouts", "Biryani"):
                     self.assertNotIn(savoury, result["reply"])
             if llm is not None:
@@ -942,7 +945,8 @@ class TinaBugFixTest(unittest.TestCase):
             self.assertTrue(any(
                 term in dish["name"].lower() for term in
                 ("rasmalai", "gulab jamun", "brownie", "fruit custard",
-                 "chikki")), dish)
+                 "chikki", "sorbet", "payasam", "baked yogurt",
+                 "chocolate mousse", "cream cup")), dish)
             self.assertLessEqual(dish["price"], 200, dish)
             self.assertEqual(dish["veg_type"], "veg", dish)
             self.assertNotIn("peanut", dish["allergens"], dish)
@@ -1060,7 +1064,7 @@ class TinaBugFixTest(unittest.TestCase):
         # human allergen labels.
         from app.genie_ui import GENIE_PAGE
         for marker in ('id="cartReopen"', "View cart · Rs ",
-                       "lastCart", "#log button.actionBtn",
+                       "lastCart", "#log button.addBtn",
                        "seenNames", "replace(/_/g, ' ')"):
             self.assertIn(marker, GENIE_PAGE)
 

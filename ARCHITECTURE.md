@@ -4,7 +4,7 @@ One core, many surfaces. Every surface calls the same Python functions,
 so the API, the MCP tools, and the chat app can never disagree on rules.
 
 ```text
-data/ (restaurants, dishes, intents - IDs unchanged)
+data/ (official seed IDs unchanged + labelled supplemental dessert/soup)
         |
 app/core.py        search_restaurants, get_menu   [Task 1: done]
 app/guardrails.py  diet / allergen / budget / injection checks [done]
@@ -16,7 +16,7 @@ app/api.py         FastAPI REST + MCP Streamable HTTP /mcp [Task 3: done]
 app/auth.py        eval bearer tokens, identity from token only [done]
 app/genie.py       LLM proposes, code executes    [done]
 app/genie_ui.py    chat page at /genie            [done]
-evals/             40 intents + 16 scenarios      [done, 56/56]
+evals/             40 intents + 20 scenarios      [done, 60/60]
 ```
 
 ## Rules that live in code, not in a prompt
