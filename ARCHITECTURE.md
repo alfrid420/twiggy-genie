@@ -14,8 +14,9 @@ app/mcp_tools.py   7 exact MCP tool names         [all 7 wired]
         |
 app/api.py         FastAPI REST + MCP Streamable HTTP /mcp [Task 3: done]
 app/auth.py        eval bearer tokens, identity from token only [done]
-Genie chat app     uses the same MCP tools        [planned]
-evals/             25+ of 40 intents end to end   [planned]
+app/genie.py       LLM proposes, code executes    [done]
+app/genie_ui.py    chat page at /genie            [done]
+evals/             40 intents + 16 scenarios      [done, 56/56]
 ```
 
 ## Rules that live in code, not in a prompt
@@ -34,6 +35,10 @@ evals/             25+ of 40 intents end to end   [planned]
 - Genie chat needs no LLM key: deterministic intent handling calls the
   same core/store functions, so chat can never bypass a guardrail.
   "confirm" only places an order after a preview in the same chat.
+  If the LLM clarifies/chats on a clear feeling or food request, code
+  falls back to the deterministic safe search from the user's words.
+- Store mutations are serialised (RLock) and Genie turns are locked
+  per user, so parallel calls cannot interleave cart/preview/place.
 - ETA = fastest matching dish prep time + travel time at an assumed
   25 km/h from restaurant lat/lng. With only a city, the city centre is
   used and the result is labelled `eta_is_estimate: true`. With no

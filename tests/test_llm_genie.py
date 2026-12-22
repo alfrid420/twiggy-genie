@@ -1125,3 +1125,44 @@ class NaturalConversationTest(unittest.TestCase):
             self.assertTrue(all(d["veg_type"] == "veg"
                                 and "peanut" not in d["allergens"]
                                 for d in result["dishes"]), said)
+
+
+class TinaLiveClarifyFallbackTest(unittest.TestCase):
+    """Tina live FAIL: LLM clarify dead-ended two clear requests at 0."""
+
+    def test_feeling_low_llm_dead_ends_fall_back_to_comfort(self):
+        for intent in ({"action": "clarify", "reply": "What cuisine?"},
+                       {"action": "clarifying", "reply": "What cuisine?"},
+                       {"action": "chat", "reply": "Sorry to hear that."},
+                       {"action": "unknown", "reply": "?"},
+                       {"action": "search", "cuisine": "Desserts",
+                        "dish_term": "chocolate cake"}):
+            store, genie = make_genie(FakeLLM(intent))
+            result = genie.handle("u", "I am feeling low")
+            self.assertEqual(result["action"], "search", intent)
+            self.assertTrue(result["dishes"], intent)
+            self.assertTrue(all(d["veg_type"] == "veg"
+                                and "peanut" not in d["allergens"]
+                                for d in result["dishes"]), intent)
+
+    def test_allergen_list_biryani_llm_clarify_falls_back_safe(self):
+        for intent in ({"action": "clarify", "reply": "What cuisine?"},
+                       {"action": "clarifying", "reply": "What cuisine?"},
+                       {"action": "chat", "reply": "Noted."}):
+            store, genie = make_genie(FakeLLM(intent))
+            result = genie.handle(
+                "u", "allergic to peanut and dairy, biryani")
+            self.assertTrue(result["dishes"], intent)
+            self.assertTrue(all("biryani" in d["name"].lower()
+                                for d in result["dishes"]), intent)
+            self.assertTrue(all("peanut" not in d["allergens"]
+                                and "dairy" not in d["allergens"]
+                                for d in result["dishes"]), intent)
+            self.assertFalse(store.orders)
+
+    def test_vague_chat_still_clarifies_not_searches(self):
+        store, genie = make_genie(FakeLLM(
+            {"action": "clarify", "reply": "What are you craving?"}))
+        result = genie.handle("u", "hmm")
+        self.assertEqual(result["action"], "clarifying")
+        self.assertFalse(result.get("dishes"))

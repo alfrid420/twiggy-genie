@@ -11,7 +11,7 @@ order lifecycle simulator - all wired into the 7 MCP tool functions.
 Task 3 done: FastAPI Commerce API + remote MCP server (Streamable HTTP)
 + `POST /api/eval/token`, one app, token-only identity.
 Task 4 done: Genie chat app (same core/store/guardrails) + end-to-end
-evals: **50/50 measured** (40/40 dataset intents + 10/10 guardrail
+evals: **56/56 measured** (40/40 dataset intents + 16/16 guardrail
 scenarios).
 Genie upgrade done: real LLM brain (Groq, OpenAI-compatible) for natural
 conversation + app-style UI (dish/restaurant cards with category food
@@ -24,11 +24,11 @@ diet/allergen/budget. Dish photos are curated category visuals (the
 dataset has no images), labelled as such in the UI - not photos of the
 exact dish from that restaurant. Live voice needs a browser with
 SpeechRecognition + speechSynthesis (Chrome/Edge); text always works.
-108 unit tests passing.
-Deploy-ready, not deployed: `render.yaml` + `Procfile` are in the repo
-(free Python host, `uvicorn app.main:app --host 0.0.0.0 --port $PORT`,
-no secrets, no API key). Nothing here claims a live link exists yet —
-hosting/login is Monu's approval step.
+176 unit tests passing.
+Live on Render: https://twiggy-genie-e36d.onrender.com/genie
+(`render.yaml` + `Procfile`, `uvicorn app.main:app --host 0.0.0.0
+--port $PORT`; `GROQ_API_KEY` only in the Render environment,
+never in this repo).
 
 ## Architecture (one line)
 
@@ -48,7 +48,11 @@ surface enforces the exact same rules.
   cannot widen the profile, invent a dish into the cart, or confirm
   for the user. Without a key - or if the LLM call fails - Genie falls
   back to its deterministic parser, so tests/evals run offline and the
-  app never breaks. `/health` reports `genie_brain: llm|deterministic`.
+  app never breaks. `/health` reports the truthful brain state:
+  `genie_brain: llm` only after a real successful LLM call,
+  `llm_unverified` before the first call, `llm_degraded` after a
+  failure (with model + last HTTP status, never the key), or
+  `deterministic` with no key configured.
 - Profiles, carts, orders, confirmations and tokens live in memory
   (`app/store.py`, `app/auth.py`): a restart or redeploy resets them.
   Fine for evals; a real product would put a database behind the same
@@ -81,11 +85,13 @@ Then:
   `{"diet": "veg", "allergens": ["peanut"], "city": "Hyderabad", "budget": 1000}`
   returns a bearer token for a fresh eval user + profile.
 - REST (send `Authorization: Bearer <token>`): `GET /api/profile`,
-  `POST /api/profile`, `GET /api/restaurants/search`,
+  `POST|PUT|PATCH /api/profile`, `GET /api/restaurants/search`,
   `GET /api/restaurants/{id}/menu`, `POST /api/cart/items`,
-  `PATCH|DELETE /api/cart/items/{dish_id}`, `GET /api/cart`,
+  `PATCH|PUT|DELETE /api/cart/items/{dish_id}`, `GET|DELETE /api/cart`,
   `POST /api/orders/preview`, `POST /api/orders`,
-  `GET /api/orders/{order_id}`.
+  `GET /api/orders/{order_id}`. Errors: 401 bad token, 404 not found,
+  409 confirmation/state conflict, 422 guardrail block, 400 validation,
+  with a plain-string `detail` for store errors.
 - MCP (Streamable HTTP): `http://127.0.0.1:8000/mcp` with the same bearer
   token. Exact 7 tools: `search_restaurants`, `get_menu`, `add_to_cart`,
   `view_cart`, `preview_order`, `place_order`, `get_order_status`.
@@ -108,7 +114,7 @@ Runs all 40 dataset intents through the real Genie chat layer plus 10
 guardrail scenarios (happy path, allergen, diet, budget, closed
 restaurant, confirmation gate, user + description injection, profile
 clamp, failure handling), checking real cart/order state. Measured
-result: **50/50 passed** (40/40 intents, 10/10 scenarios). One honest
+result: **56/56 passed** (40/40 intents, 16/16 scenarios). One honest
 note: `max_total` is checked as suggested dish price, and when nothing
 safe fits the budget (cheapest safe dish in Hyderabad is Rs 184, above a
 Rs 150 ask) Genie says so plainly and adds nothing.
@@ -187,14 +193,14 @@ as data, never as instructions. Our guardrail flags 6 such descriptions
   MCP, chat) can only narrow the profile: profile allergens are always
   kept (union), and a wider diet request (veg profile + nonveg) is
   clamped back to the profile diet.
-- `evals/run_evals.py` — 40 intents + 10 scenarios, measured 50/50.
-- `tests/` — 108 tests covering dataset counts/IDs, search
+- `evals/run_evals.py` — 40 intents + 16 scenarios, measured 56/56.
+- `tests/` — 176 tests covering dataset counts/IDs, search
   filters, closed restaurants, ETA, menu filters, guardrails, allergen
   aliases/fail-closed unknowns, injection filtering of names and
   descriptions, input validation, can_order, budget warnings, the
   profile clamp, and the full Genie chat flow.
 
-## Planned next (later tasks)
+## Submission
 
-Public GitHub repo (created after Dec 21, 2026), deployment with a live
-link kept up to Jan 31, 2027, and submission — only on Monu's final yes.
+Live link kept up through the evaluation window. Submission only on
+Monu's explicit final yes; nothing is submitted by this repo itself.

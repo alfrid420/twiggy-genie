@@ -7,6 +7,7 @@ so one eval user can never act as another.
 """
 
 import contextvars
+import threading
 import secrets
 import uuid
 
@@ -19,19 +20,27 @@ class TokenStore:
 
     def __init__(self):
         self._tokens = {}
+        self._lock = threading.Lock()
 
     def issue(self):
         """Create a new user id + token pair."""
         user_id = f"eval-{uuid.uuid4().hex[:12]}"
         token = secrets.token_urlsafe(32)
-        self._tokens[token] = user_id
+        with self._lock:
+            self._tokens[token] = user_id
         return user_id, token
+
+    def revoke(self, token):
+        """Forget a token (e.g. profile validation failed after issue)."""
+        with self._lock:
+            self._tokens.pop(token, None)
 
     def verify(self, token):
         """Return the user_id for a token, or None if missing/bad."""
         if not token:
             return None
-        return self._tokens.get(token)
+        with self._lock:
+            return self._tokens.get(token)
 
 
 def bearer_token(authorization_header):
@@ -41,4 +50,5 @@ def bearer_token(authorization_header):
     parts = authorization_header.split(" ", 1)
     if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
         return None
-    return parts[1].strip()
+    token = parts[1].strip()
+    return token if token and not any(ch.isspace() for ch in token) else None

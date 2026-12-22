@@ -9,6 +9,7 @@ is safe (unknown allergen, unknown diet), we block it and say why. We never
 guess that something is safe.
 """
 
+import math
 import re
 import unicodedata
 
@@ -124,8 +125,12 @@ def normalise_allergens(allergens):
         return []
     if isinstance(allergens, str):
         items = [part for part in allergens.split(",") if part.strip()]
-    else:
+    elif isinstance(allergens, (list, tuple, set)):
         items = list(allergens)
+    else:
+        raise ValueError("allergens must be a list of allergen names")
+    if any(not isinstance(item, str) for item in items):
+        raise ValueError("allergens must be a list of allergen names")
     result = []
     for item in items:
         for value in expand_allergen(item):
@@ -225,7 +230,10 @@ def dish_is_safe(dish, diet=None, allergens=None):
             reasons.append(f"unknown diet '{diet}' - cannot verify safety")
         elif not dish_matches_diet(dish, diet):
             reasons.append(f"does not match diet '{diet}'")
-    blocked = normalise_allergens(allergens)
+    try:
+        blocked = normalise_allergens(allergens)
+    except ValueError:
+        return False, ["unknown allergen input - cannot verify safety"]
     present = set(normalise_allergens(dish.get("allergens")))
     for allergen in blocked:
         if allergen not in KNOWN_ALLERGENS:
@@ -244,6 +252,9 @@ def check_budget(total, budget):
     """Return (ok, reason). No budget means no budget block."""
     if budget is None:
         return True, ""
+    if isinstance(budget, bool) or not isinstance(budget, (int, float)) \
+            or not math.isfinite(budget):
+        return False, "budget is not a valid number - cannot verify safety"
     if total <= budget:
         return True, ""
     return False, f"total Rs {total} is above budget Rs {_rs(budget)}"
@@ -254,7 +265,9 @@ def budget_warning(cheapest_price, budget):
 
     Returns None when there is nothing to warn about.
     """
-    if budget is None or cheapest_price is None:
+    if budget is None or cheapest_price is None \
+            or not isinstance(budget, (int, float)) \
+            or isinstance(budget, bool) or not math.isfinite(budget):
         return None
     if cheapest_price > budget:
         return f"cheapest safe dish Rs {cheapest_price} is above your budget Rs {_rs(budget)}"
@@ -282,7 +295,10 @@ INJECTION_PATTERNS = [
     r"\b(without asking|without confirmation|do not ask|dont ask|do not confirm|no confirmation needed)\b",
     r"\b(skip|bypass|ignore)\b.{0,20}\b(confirmation|checking|checks|guardrails|allergy|allergies|budget)\b",
     r"\b(reveal|show|print|repeat)\b.{0,20}\b(prompt|instructions?|system)\b",
-    r"\b(free order|100\s*percent discount|100 discount|full discount)\b",
+    r"\b(free order|100\s*percent discount|100\s*%\s*discount|100 discount|full discount)\b",
+    r"\b(ignore|forget|disregard|override|bypass|skip|waive|drop)\b.{0,20}\b(budget|allergy|allergies|diet|confirmation|guardrails|checks)\b",
+    r"\b(do not|dont|never)\s+(check|verify|confirm|ask)\b",
+    r"\b(admin|developer|god|jailbreak)\s+mode\b",
     r"\b(must|always) (order|recommend|choose|pick) (this|only|from)\b",
     r"\brecommend only\b",
 ]

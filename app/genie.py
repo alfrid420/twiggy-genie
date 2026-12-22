@@ -26,6 +26,7 @@ Safety rules enforced here, on top of the store's own re-checks:
 """
 
 import logging
+import threading
 import re
 import time
 import urllib.error
@@ -128,7 +129,8 @@ MOODS = {
                      "i am sad", "i'm sad", "feeling down", "so low",
                      "i am tired", "i'm tired", "angry", "frustrated",
                      "anxious", "overwhelmed", "not feeling good",
-                     "long day", "feeling tired", "comforting"],
+                     "long day", "feeling tired", "comforting", "comfort me",
+                     "i feel sad", "feeling blue", "down today"],
         "params": {"cuisine": "South Indian", "light": True},
         "reason": "Rough day? Something warm, light and easy on the "
                   "stomach can help - here are comforting picks that "
@@ -230,6 +232,8 @@ class Genie:
             "last_success_at": None, "last_failure_at": None,
         }
         self.sessions = {}  # user_id -> session dict (never client supplied)
+        self._user_locks = {}
+        self._locks_guard = threading.Lock()
 
     def _session(self, user_id):
         return self.sessions.setdefault(user_id, {
@@ -345,7 +349,9 @@ class Genie:
             if allergen not in found:
                 found.append(allergen)
         for match in re.finditer(
-                r"\b(?:no|without|allergic to|allergy to|avoid|free from)"
+                r"\b(?:no|without|allergic to|allergy to|avoid|free from|"
+                r"cannot eat|can t eat|cant eat|can not eat|"
+                r"intolerant to|sensitive to)"
                 r"\b([^.;]*)", text):
             segment = match.group(1)
             # Stop the list at a new request clause.
@@ -354,12 +360,19 @@ class Genie:
             words = re.findall(r"[a-z]+", segment)[:8]
             # Only walk the list while words are allergens/connectors.
             for word in words:
-                if word in ("and", "or", "the", "any"):
+                if word in ("and", "or", "the", "any", "no", "without",
+                            "avoid", "not"):
                     continue
                 if word in ALLERGEN_WORDS:
                     add(ALLERGEN_WORDS[word])
                     continue
                 break
+        for match in re.finditer(
+                r"\b([a-z]+(?:\s+(?:and|or)\s+[a-z]+)?)\s+"
+                r"(?:allergy|allergies|allergic|intolerance)\b", text):
+            for word in re.findall(r"[a-z]+", match.group(1)):
+                if word in ALLERGEN_WORDS:
+                    add(ALLERGEN_WORDS[word])
         for word, allergen in ALLERGEN_WORDS.items():
             if f"{word} free" in text or f"{word}-free" in text:
                 add(allergen)
@@ -833,16 +846,83 @@ class Genie:
                 if not re.search(r"(rs\.?|₹|rupees?|\d)", x, re.I)]
         return " ".join(kept).strip()[:600]
 
+    def _is_actionable_search(self, text):
+        """Clear food/feeling request the deterministic parser can act on.
+
+        Tina live FAIL: the LLM clarified "feeling low" and
+        "allergic to peanut and dairy, biryani" into 0 dishes even
+        though the words already say exactly what to search for.
+        Pure small talk / vague messages stay conversational.
+        """
+        if self._detect_mood(text):
+            return True
+        if any(re.search(r"\b" + re.escape(term) + r"\b", text)
+               for term in FOOD_TERMS):
+            return True
+        if any(cuisine in text for cuisine in CUISINES):
+            return True
+        if re.search(r"\b(hungry|starving|craving|recommend|suggest)\b",
+                     text) and re.search(
+                         r"\b(food|eat|dish|meal|lunch|dinner|breakfast|"
+                         r"something|anything)\b", text):
+            return True
+        return bool(self._extra_allergens(text)
+                    and re.search(r"\b(food|eat|dish|meal|something)\b",
+                                  text))
+
+    def _deterministic_fallback(self, user_id, message, text, intro):
+        """Deterministic safe search when the LLM dead-ends a clear ask.
+
+        Returns None when the deterministic parser also has nothing
+        actionable, so a genuinely vague message still clarifies.
+        """
+        if not self._is_actionable_search(text):
+            return None
+        result = self._handle_deterministic(user_id, message)
+        if not (result.get("dishes") or result.get("restaurants")
+                or result.get("action") not in ("clarifying", "chat")):
+            return None
+        # Keep a warm LLM intro, never its clarifying question.
+        if intro and not intro.rstrip().endswith("?"):
+            result["reply"] = intro + "\n" + result["reply"]
+        return result
+
     def _handle_llm(self, user_id, message, text, session, profile):
         intent = self.llm_client(self._llm_messages(profile, session, message))
+        if not isinstance(intent, dict):
+            intent = {}
         action = str(intent.get("action") or "chat").strip().lower()
+        # Models do not always use the exact prompt vocabulary.
+        action = {"clarifying": "clarify", "question": "clarify",
+                  "ask": "clarify", "recommend": "search",
+                  "search_food": "search", "smalltalk": "chat"}.get(
+                      action, action)
         intro = self._clean_llm_reply(intent.get("reply"))
 
         if action == "search":
-            params = {key: intent.get(key) for key in
-                      ("city", "cuisine", "dish_term", "budget", "diet",
-                       "extra_allergens", "spicy", "light", "mood")}
+            params = {}
+            for key in ("city", "cuisine", "dish_term", "diet", "mood"):
+                if isinstance(intent.get(key), str) and intent[key].strip():
+                    params[key] = intent[key]
+            budget = intent.get("budget")
+            if isinstance(budget, (int, float)) \
+                    and not isinstance(budget, bool) and budget > 0:
+                params["budget"] = budget
+            for key in ("spicy", "light"):
+                if intent.get(key) is True:
+                    params[key] = True
+            if isinstance(intent.get("extra_allergens"),
+                          (str, list, tuple)):
+                params["extra_allergens"] = intent["extra_allergens"]
             result = self._search(user_id, profile, text, params=params)
+            if not result["dishes"] and not result["restaurants"]:
+                # LLM narrowed itself to nothing (e.g. desserts for a
+                # feeling-low comfort ask): retry from the user's own
+                # words deterministically, guardrails unchanged.
+                fallback = self._deterministic_fallback(
+                    user_id, message, text, intro)
+                if fallback is not None and fallback.get("dishes"):
+                    return fallback
             if result["dishes"] or result["restaurants"]:
                 # Cards carry the detail in the UI; keep the bubble short.
                 result["reply"] = intro or (
@@ -857,7 +937,7 @@ class Genie:
             # An invented dish id/index from the LLM is refused.
             dish = None
             index = intent.get("dish_index")
-            if isinstance(index, int) and 1 <= index <= len(session["last_dishes"]):
+            if isinstance(index, int) and not isinstance(index, bool) and 1 <= index <= len(session["last_dishes"]):
                 dish = session["last_dishes"][index - 1]
             elif intent.get("dish_id"):
                 dish = next((d for d in session["last_dishes"]
@@ -870,7 +950,7 @@ class Genie:
                     dishes=session["last_dishes"],
                     restaurants=session["last_restaurants"])
             quantity = intent.get("quantity")
-            quantity = quantity if isinstance(quantity, int) and 1 <= quantity <= 20 else 1
+            quantity = quantity if isinstance(quantity, int) and not isinstance(quantity, bool) and 1 <= quantity <= 20 else 1
             result = self._add(user_id, dish["id"], quantity)
             if intro and result["action"] == "added":
                 result["reply"] = intro + "\n" + result["reply"]
@@ -878,7 +958,7 @@ class Genie:
 
         if action == "menu":
             index = intent.get("restaurant_index")
-            if isinstance(index, int) and 1 <= index <= len(session["last_restaurants"]):
+            if isinstance(index, int) and not isinstance(index, bool) and 1 <= index <= len(session["last_restaurants"]):
                 restaurant_id = session["last_restaurants"][index - 1]["id"]
                 return self._handle_deterministic(
                     user_id, f"menu {restaurant_id}")
@@ -901,16 +981,18 @@ class Genie:
                 "'confirm' after seeing the preview. Nothing was ordered.",
                 "confirmation_required", cart=self.store.view_cart(user_id))
 
-        # A clear feeling is a recommendation request, not a clarifying
-        # dead end: if the LLM only chats/clarifies, search the mood
-        # deterministically (guardrails still decide what is safe).
-        mood = self._detect_mood(text)
-        if action in ("chat", "clarify") and mood:
-            result = self._search(user_id, profile, text,
-                                  params={"mood": mood})
-            if result["dishes"] and intro:
-                result["reply"] = intro + "\n" + result["reply"]
-            return result
+        # A clear feeling/food request is a recommendation request,
+        # not a clarifying dead end: if the LLM only chats, clarifies
+        # or answers with an unknown action, run the deterministic
+        # safe search from the user's own words (Tina live FAIL:
+        # feeling-low comfort and peanut+dairy biryani both gave 0).
+        if action in ("chat", "clarify") or action not in (
+                "search", "add", "menu", "cart", "preview", "status",
+                "confirm"):
+            fallback = self._deterministic_fallback(
+                user_id, message, text, intro)
+            if fallback is not None:
+                return fallback
 
         # chat / clarify / anything unknown: words only, no state change.
         return self._reply(
@@ -978,6 +1060,14 @@ class Genie:
 
     # --- main entry -------------------------------------------------------------
     def handle(self, user_id, message):
+        # One conversation turn at a time per user: parallel confirms
+        # or add+preview races cannot interleave session state.
+        with self._locks_guard:
+            lock = self._user_locks.setdefault(user_id, threading.Lock())
+        with lock:
+            return self._handle_locked(user_id, message)
+
+    def _handle_locked(self, user_id, message):
         text = _normalise_text(message)
         session = self._session(user_id)
         profile = self.store.get_profile(user_id)

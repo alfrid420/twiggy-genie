@@ -120,6 +120,7 @@ GENIE_PAGE = """<!DOCTYPE html>
                  padding: 12px; box-shadow: var(--shadow); }
   .dish h3, .rest h3 { margin: 10px 0 4px; font-size: 16px; line-height: 1.35; }
   .dish img, .rest img { width: 100%; height: 164px; object-fit: cover;
+                         object-position: center 38%;
                          border-radius: 8px; display: block; background: #eeeeee; }
   .imgfallback { width: 100%; height: 164px; border-radius: 8px;
                  display: grid; place-items: center; font-size: 36px;

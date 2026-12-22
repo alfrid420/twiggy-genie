@@ -28,6 +28,8 @@ Safety rules live here in code, not in a prompt:
 """
 
 import copy
+import functools
+import math
 import threading
 import time
 import uuid
@@ -83,11 +85,35 @@ class ConfirmationError(StoreError):
     """Missing, wrong, reused, expired, or stale confirmation_id."""
 
 
+class NotFoundError(StoreError):
+    """Dish / order / profile / cart item does not exist (HTTP 404)."""
+
+
+class ConflictError(StoreError):
+    """State conflict, e.g. another restaurant in cart (HTTP 409)."""
+
+
+def _check_bool(value, field):
+    if not isinstance(value, bool):
+        raise StoreError(f"{field} must be true or false")
+    return value
+
+
 def _clean_id(value, field):
     cleaned = str(value or "").strip()
     if not cleaned:
         raise StoreError(f"{field} is required")
     return cleaned
+
+
+def _locked(method):
+    """Serialise store mutations so parallel calls cannot interleave
+    cart/preview/place state (RLock: locked methods call view_cart)."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
 
 
 class TwiggyStore:
@@ -108,11 +134,12 @@ class TwiggyStore:
         self.orders = {}         # order_id -> order dict (with owner user_id)
         self.confirmations = {}  # confirmation_id -> preview record
         self._order_counter = 0
-        self._place_lock = threading.Lock()  # one placement at a time
+        self._lock = threading.RLock()  # mutations atomic; place included
         self._now = now_fn or time.time
         self.confirmation_ttl_seconds = confirmation_ttl_seconds
 
     # --- Profiles ---------------------------------------------------------
+    @_locked
     def set_profile(self, user_id, name=UNSET, address=UNSET, city=UNSET,
                     lat=UNSET, lng=UNSET, diet=UNSET, allergens=UNSET, budget=UNSET):
         """Create or update a user profile, MERGING with current values.
@@ -137,16 +164,28 @@ class TwiggyStore:
         if allergens is UNSET:
             clean_allergens = list(existing["allergens"])
         else:
-            clean_allergens = normalise_allergens(allergens)  # None -> [] (explicit clear)
+            try:
+                clean_allergens = normalise_allergens(allergens)
+            except ValueError as exc:
+                raise StoreError(str(exc))
         unknown = [a for a in clean_allergens if a not in KNOWN_ALLERGENS]
         if unknown:
             raise StoreError(f"unknown allergen '{unknown[0]}' - cannot verify safety")
-        if new_diet is not None and normalise_diet(new_diet) is None:
-            raise StoreError(f"unknown diet '{new_diet}' - cannot verify safety")
-        if new_budget is not None and (isinstance(new_budget, bool)
-                                       or not isinstance(new_budget, (int, float))
-                                       or new_budget <= 0):
-            raise StoreError("budget must be a positive number of rupees")
+        if new_name is not None:
+            if not isinstance(new_name, str):
+                raise StoreError("name must be a string")
+            new_name = new_name.strip() or None
+        if new_diet is not None:
+            if not isinstance(new_diet, str) or normalise_diet(new_diet) is None:
+                raise StoreError(f"unknown diet '{new_diet}' - cannot verify safety")
+            new_diet = new_diet.strip().lower()
+        if new_budget is not None:
+            if (isinstance(new_budget, bool)
+                    or not isinstance(new_budget, (int, float))
+                    or not math.isfinite(new_budget) or new_budget <= 0):
+                raise StoreError("budget must be a positive number of rupees")
+            if float(new_budget).is_integer():
+                new_budget = int(new_budget)
 
         new_address = dict(existing["address"])
         if address is None:  # explicit clear
@@ -165,8 +204,26 @@ class TwiggyStore:
             new_address["lat"] = lat
         if lng is not UNSET:
             new_address["lng"] = lng
+        if address is not UNSET and address is not None \
+                and not isinstance(address, (str, dict)):
+            raise StoreError("address must be a string or an object")
+        for field in ("line", "city"):
+            value = new_address.get(field)
+            if value is not None and not isinstance(value, str):
+                raise StoreError(f"address {field} must be a string")
+            if isinstance(value, str):
+                new_address[field] = value.strip() if field == "city" else value
+                if field == "city" and not new_address[field]:
+                    new_address[field] = None
         if (new_address["lat"] is None) != (new_address["lng"] is None):
             raise StoreError("lat and lng must be given together")
+        for field, limit in (("lat", 90), ("lng", 180)):
+            value = new_address[field]
+            if value is not None and (isinstance(value, bool)
+                                      or not isinstance(value, (int, float))
+                                      or not math.isfinite(value)
+                                      or not -limit <= value <= limit):
+                raise StoreError(f"{field} must be a number between {-limit} and {limit}")
 
         profile = {
             "user_id": user_id,
@@ -184,7 +241,7 @@ class TwiggyStore:
         user_id = _clean_id(user_id, "user_id")
         profile = self.profiles.get(user_id)
         if profile is None:
-            raise StoreError(f"profile not found for user '{user_id}'; create a profile first")
+            raise NotFoundError(f"profile not found for user '{user_id}'; create a profile first")
         return copy.deepcopy(profile)
 
     # --- Cart -------------------------------------------------------------
@@ -208,6 +265,7 @@ class TwiggyStore:
         return sum(self.dishes[dish_id]["price"] * qty
                    for dish_id, qty in cart["items"].items())
 
+    @_locked
     def add_to_cart(self, user_id, dish_id, quantity=1, confirm_budget=False,
                     replace_cart=False):
         """Add a dish. Every rule is checked here, every time.
@@ -217,12 +275,14 @@ class TwiggyStore:
         old cart is touched, so a failed replace leaves the old cart
         identical. Maximum 20 per item.
         """
+        _check_bool(confirm_budget, "confirm_budget")
+        _check_bool(replace_cart, "replace_cart")
         user_id = _clean_id(user_id, "user_id")
         profile = self.get_profile(user_id)
         dish_id = str(dish_id or "").strip().upper()
         dish = self.dishes.get(dish_id)
         if dish is None:
-            raise StoreError(f"dish not found: {dish_id}")
+            raise NotFoundError(f"dish not found: {dish_id}")
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise StoreError("quantity must be a positive whole number")
         if quantity > MAX_QUANTITY_PER_ITEM:
@@ -233,7 +293,7 @@ class TwiggyStore:
         switching = bool(cart["restaurant_id"]
                          and cart["restaurant_id"] != dish["restaurant_id"])
         if switching and not replace_cart:
-            raise StoreError(
+            raise ConflictError(
                 "cart already has items from another restaurant "
                 f"({cart['restaurant_id']}); clear the cart or use replace_cart")
         # Validate against the cart as it WOULD be, before mutating anything.
@@ -255,6 +315,7 @@ class TwiggyStore:
         cart["items"][dish_id] = cart["items"].get(dish_id, 0) + quantity
         return self.view_cart(user_id)
 
+    @_locked
     def update_cart_item(self, user_id, dish_id, quantity, confirm_budget=False):
         """Set a quantity. quantity=0 removes the item. Maximum 20 per item.
 
@@ -262,6 +323,7 @@ class TwiggyStore:
         budget needs confirm_budget=True, and a blocked update changes
         nothing.
         """
+        _check_bool(confirm_budget, "confirm_budget")
         user_id = _clean_id(user_id, "user_id")
         profile = self.get_profile(user_id)
         dish_id = str(dish_id or "").strip().upper()
@@ -271,7 +333,7 @@ class TwiggyStore:
             raise StoreError(f"maximum {MAX_QUANTITY_PER_ITEM} per item")
         cart = self._cart_for(user_id)
         if dish_id not in cart["items"]:
-            raise StoreError(f"dish {dish_id} is not in the cart")
+            raise NotFoundError(f"dish {dish_id} is not in the cart")
         if quantity > 0:
             self._check_dish_allowed(profile, self.dishes[dish_id])
             new_subtotal = (self._subtotal(cart)
@@ -288,9 +350,11 @@ class TwiggyStore:
             cart["restaurant_id"] = None
         return self.view_cart(user_id)
 
+    @_locked
     def remove_from_cart(self, user_id, dish_id):
         return self.update_cart_item(user_id, dish_id, 0)
 
+    @_locked
     def clear_cart(self, user_id):
         user_id = _clean_id(user_id, "user_id")
         self.carts[user_id] = {"restaurant_id": None, "items": {}}
@@ -393,6 +457,7 @@ class TwiggyStore:
         eta, distance = estimate_eta_minutes(restaurant, prep, lat, lng)
         return eta, distance, is_estimate and eta is not None
 
+    @_locked
     def preview_order(self, user_id):
         """Full summary + a one-time confirmation_id (valid 5 minutes).
 
@@ -403,7 +468,7 @@ class TwiggyStore:
         cart = self._cart_for(user_id)
         view = self.view_cart(user_id)
         if not view["can_checkout"]:
-            raise StoreError("cannot preview order: " + "; ".join(view["checkout_blockers"]))
+            raise ConflictError("cannot preview order: " + "; ".join(view["checkout_blockers"]))
         # Re-check every item: profile/restaurant may have changed since add.
         for dish_id in cart["items"]:
             self._check_dish_allowed(profile, self.dishes[dish_id])
@@ -449,10 +514,11 @@ class TwiggyStore:
         the check-and-place step atomic: the same confirmation_id can
         never place two orders, even from parallel calls.
         """
-        with self._place_lock:
+        with self._lock:
             return self._place_order_locked(user_id, confirmation_id, confirm_budget)
 
     def _place_order_locked(self, user_id, confirmation_id, confirm_budget):
+        _check_bool(confirm_budget, "confirm_budget")
         user_id = _clean_id(user_id, "user_id")
         profile = self.get_profile(user_id)
         if not confirmation_id or not str(confirmation_id).strip():
@@ -521,7 +587,7 @@ class TwiggyStore:
         order = self.orders.get(str(order_id or "").strip().upper())
         # Another user's order looks exactly like a missing order: no leaking.
         if order is None or order["user_id"] != user_id:
-            raise StoreError(f"order not found: {order_id}")
+            raise NotFoundError(f"order not found: {order_id}")
         return order
 
     def get_order_status(self, user_id, order_id):
@@ -538,6 +604,7 @@ class TwiggyStore:
             "status_history": [dict(h) for h in order["status_history"]],
         }
 
+    @_locked
     def advance_order(self, user_id, order_id):
         """Owner-checked advance: only the order's owner can move it.
 
@@ -555,6 +622,7 @@ class TwiggyStore:
             order["status_history"].append({"status": order["status"], "at": self._now()})
         return self.get_order_status(order["user_id"], order["order_id"])
 
+    @_locked
     def simulate_tick(self):
         """Internal simulator: advance every undelivered order by one stage.
 

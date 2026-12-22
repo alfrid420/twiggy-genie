@@ -9,10 +9,14 @@ import math
 import os
 
 try:  # Works both as `app.core` and when run inside the app folder.
-    from .guardrails import budget_warning, dish_is_safe, safe_description, safe_name
+    from .guardrails import (budget_warning, dish_is_safe,
+                             normalise_allergens, safe_description,
+                             safe_name)
     from .images import dish_image_url, restaurant_image_url
 except ImportError:  # pragma: no cover
-    from guardrails import budget_warning, dish_is_safe, safe_description, safe_name
+    from guardrails import (budget_warning, dish_is_safe,
+                            normalise_allergens, safe_description,
+                            safe_name)
     from images import dish_image_url, restaurant_image_url
 
 def _rs(value):
@@ -87,8 +91,35 @@ def _validate_limit(limit):
 
 
 def _validate_non_negative(value, field):
-    if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0):
+    if value is not None and (isinstance(value, bool)
+                              or not isinstance(value, (int, float))
+                              or not math.isfinite(value) or value < 0):
         raise ValueError(f"{field} must be a non-negative number")
+
+
+def _validate_rating(value):
+    if value is not None and (isinstance(value, bool)
+                              or not isinstance(value, (int, float))
+                              or not math.isfinite(value)
+                              or not 0 <= value <= 5):
+        raise ValueError("min_rating must be between 0 and 5")
+
+
+def _validate_text(value, field):
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+
+
+def _validate_lat_lng(user_lat, user_lng):
+    if (user_lat is None) != (user_lng is None):
+        raise ValueError("user_lat and user_lng must be given together")
+    for value, field, limit in ((user_lat, "user_lat", 90),
+                                (user_lng, "user_lng", 180)):
+        if value is not None and (isinstance(value, bool)
+                                  or not isinstance(value, (int, float))
+                                  or not math.isfinite(value)
+                                  or not -limit <= value <= limit):
+            raise ValueError(f"{field} must be between {-limit} and {limit}")
 
 
 def _matching_dishes(dishes, diet=None, allergens=None, max_dish_price=None):
@@ -137,10 +168,19 @@ def search_restaurants(
     limit = _validate_limit(limit)
     _validate_non_negative(max_dish_price, "max_dish_price")
     _validate_non_negative(max_price_band, "max_price_band")
-    if min_rating is not None and not (0 <= min_rating <= 5):
-        raise ValueError("min_rating must be between 0 and 5")
-    if (user_lat is None) != (user_lng is None):
-        raise ValueError("user_lat and user_lng must be given together")
+    _validate_rating(min_rating)
+    _validate_lat_lng(user_lat, user_lng)
+    for value, field in ((query, "query"), (city, "city"),
+                         (cuisine, "cuisine"), (diet, "diet")):
+        _validate_text(value, field)
+    if not isinstance(open_only, bool):
+        raise ValueError("open_only must be true or false")
+    # Invalid allergen input is a caller error here; dish_is_safe
+    # itself fails closed when called directly.
+    try:
+        normalise_allergens(allergens)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(str(exc))
     restaurants = restaurants if restaurants is not None else load_restaurants()
     dishes = dishes if dishes is not None else load_dishes()
 
@@ -235,10 +275,13 @@ def get_menu(
     menu, but can_order is False. Dish names are injection-filtered too.
     """
     _validate_non_negative(max_price, "max_price")
-    if min_rating is not None and not (0 <= min_rating <= 5):
-        raise ValueError("min_rating must be between 0 and 5")
-    if max_spice_level is not None and not (1 <= max_spice_level <= 5):
-        raise ValueError("max_spice_level must be between 1 and 5")
+    _validate_rating(min_rating)
+    _validate_text(diet, "diet")
+    if max_spice_level is not None and (
+            isinstance(max_spice_level, bool)
+            or not isinstance(max_spice_level, int)
+            or not 1 <= max_spice_level <= 5):
+        raise ValueError("max_spice_level must be a whole number between 1 and 5")
     restaurant_id = str(restaurant_id).strip().upper()
     restaurants = restaurants if restaurants is not None else load_restaurants()
     dishes = dishes if dishes is not None else load_dishes()
