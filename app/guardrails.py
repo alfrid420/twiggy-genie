@@ -13,6 +13,10 @@ import re
 import unicodedata
 
 # The only allergen names the dataset uses. Anything else is unknown.
+def _rs(value):
+    return int(value) if float(value).is_integer() else value
+
+
 KNOWN_ALLERGENS = {"peanut", "tree_nut", "dairy", "gluten", "soy", "egg", "shellfish"}
 
 # Users say "paneer" or "cashew"; the dataset says "dairy" / "tree_nut".
@@ -242,7 +246,7 @@ def check_budget(total, budget):
         return True, ""
     if total <= budget:
         return True, ""
-    return False, f"total Rs {total} is above budget Rs {budget}"
+    return False, f"total Rs {total} is above budget Rs {_rs(budget)}"
 
 
 def budget_warning(cheapest_price, budget):
@@ -253,11 +257,11 @@ def budget_warning(cheapest_price, budget):
     if budget is None or cheapest_price is None:
         return None
     if cheapest_price > budget:
-        return f"cheapest safe dish Rs {cheapest_price} is above your budget Rs {budget}"
+        return f"cheapest safe dish Rs {cheapest_price} is above your budget Rs {_rs(budget)}"
     if cheapest_price >= 0.8 * budget:
         return (
             f"cheapest safe dish Rs {cheapest_price} is close to your budget "
-            f"Rs {budget}; adding more items or fees may cross it"
+            f"Rs {_rs(budget)}; adding more items or fees may cross it"
         )
     return None
 

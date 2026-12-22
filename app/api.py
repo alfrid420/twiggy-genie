@@ -234,13 +234,13 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
     # --- REST routes ---
     @app.get("/health")
     def health():
-        configured = "llm" if genie.llm_client else "deterministic"
+        # Truthful brain state (Tina R2-1): configured != working.
+        # genie_brain is llm only after a real successful LLM call;
+        # llm_unverified before the first call, llm_degraded after a
+        # failure (with secret-free error category), else deterministic.
+        brain = genie.brain_status()
         return {"status": "ok", "service": "twiggy-genie",
-                # Actual last brain, not just configuration: if Groq
-                # silently fell back, health says deterministic.
-                "genie_brain": genie.last_brain or configured,
-                "genie_brain_configured": configured,
-                "genie_brain_fallback": genie.last_brain_fallback}
+                "genie_brain": brain["mode"], "brain": brain}
 
     @app.post("/api/eval/token")
     def eval_token(body: EvalTokenRequest):
@@ -264,10 +264,6 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
         # Merge update: only fields actually sent are changed.
         updates = {k: v for k, v in body.model_dump().items()
                    if k in body.model_fields_set}
-        if "budget" in updates and (updates["budget"] is None
-                                    or updates["budget"] < 1):
-            raise HTTPException(status_code=422,
-                                detail="budget must be at least 1")
         try:
             return store.set_profile(user_id, **updates)
         except StoreError as exc:
@@ -287,6 +283,9 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
             profile["diet"], profile["allergens"], diet=diet,
             allergens=([a.strip() for a in allergens.split(",") if a.strip()]
                        if allergens is not None else None))
+        # A price cap may only narrow the profile budget, never widen it.
+        if max_dish_price is not None and profile["budget"] is not None:
+            max_dish_price = min(max_dish_price, int(profile["budget"]))
         try:
             return core.search_restaurants(
                 city=city or profile["address"]["city"], cuisine=cuisine, query=query,
@@ -305,6 +304,8 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
             profile["diet"], profile["allergens"], diet=diet,
             allergens=([a.strip() for a in allergens.split(",") if a.strip()]
                        if allergens is not None else None))
+        if max_price is not None and profile["budget"] is not None:
+            max_price = min(max_price, int(profile["budget"]))
         try:
             return core.get_menu(
                 restaurant_id, diet=diet, allergens=allergen_list,

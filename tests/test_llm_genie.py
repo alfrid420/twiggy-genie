@@ -95,7 +95,11 @@ class LlmGenieTest(unittest.TestCase):
         result = genie.handle("u", "sounds good, maybe")  # not a confirm
         self.assertEqual(result["action"], "confirmation_required")
         self.assertEqual(store.orders, {})
-        # The user's own explicit confirm still works.
+        # Intervening chat expired that preview (stale-preview rule):
+        # explicit confirm alone cannot place it; preview again first.
+        stale = genie.handle("u", "confirm")
+        self.assertEqual(stale["action"], "confirmation_required")
+        genie.handle("u", "preview")
         placed = genie.handle("u", "confirm")
         self.assertEqual(placed["action"], "order_placed")
         self.assertEqual(len(store.orders), 1)
@@ -143,9 +147,78 @@ class LlmGenieTest(unittest.TestCase):
         self.assertEqual(result["action"], "search")
         self.assertTrue(result["dishes"])
 
+    def test_llm_failure_is_visible_and_health_degraded(self):
+        # R2-1: fallback must not be silent; health must tell truth.
+        store, genie = make_genie(ExplodingLLM())
+        self.assertEqual(genie.brain_status()["mode"], "llm_unverified")
+        result = genie.handle("u", "biryani in Hyderabad under 300")
+        self.assertEqual(result["action"], "search")
+        self.assertTrue(result["dishes"])
+        self.assertEqual(result["genie_brain"], "llm_degraded")
+        self.assertIn("smart brain is unavailable", result["reply"])
+        brain = genie.brain_status()
+        self.assertEqual(brain["mode"], "llm_degraded")
+        self.assertTrue(brain["degraded"])
+        self.assertEqual(brain["failures"], 1)
+        self.assertIsNotNone(brain["last_error_category"])
+        with TestClient(create_app(genie_llm_client=ExplodingLLM())) as client:
+            health = client.get("/health").json()
+        self.assertEqual(health["genie_brain"], "llm_unverified")
+        self.assertNotIn("api_key", str(health).lower())
+
+    def test_llm_success_earns_llm_health(self):
+        fake = FakeLLM({"action": "chat", "reply": "Hello!"})
+        store, genie = make_genie(fake)
+        result = genie.handle("u", "hello genie, surprise me")
+        self.assertEqual(result["genie_brain"], "llm")
+        self.assertEqual(genie.brain_status()["mode"], "llm")
+        self.assertEqual(genie.brain_status()["successes"], 1)
+
     def test_no_llm_is_deterministic(self):
         store, genie = make_genie(None)
         result = genie.handle("u", "biryani in Hyderabad under 300")
+        self.assertEqual(result["action"], "search")
+        self.assertTrue(result["dishes"])
+
+
+class NaturalConfirmTest(unittest.TestCase):
+    def _previewed(self, budget=1000):
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          city="Hyderabad", budget=budget)
+        genie = Genie(store)
+        genie.handle("u", "biryani under 300")
+        genie.handle("u", "add 1")
+        preview = genie.handle("u", "preview")
+        self.assertEqual(preview["action"], "preview")
+        return store, genie
+
+    def test_punctuation_and_natural_confirm_variants(self):
+        for words in ("confirm.", "yes!", "yes please", "ok", "place it",
+                      "Confirm please.", "okay!", "go ahead."):
+            store, genie = self._previewed()
+            result = genie.handle("u", words)
+            self.assertEqual(result["action"], "order_placed", words)
+            self.assertEqual(len(store.orders), 1, words)
+
+    def test_weak_yes_without_pending_orders_nothing(self):
+        store, genie = make_genie(None)
+        for words in ("ok", "yes please", "yes!"):
+            result = genie.handle("u", words)
+            self.assertNotEqual(result["action"], "order_placed", words)
+        self.assertEqual(store.orders, {})
+
+    def test_plain_yes_does_not_bypass_budget_preview(self):
+        store, genie = self._previewed(budget=250)
+        result = genie.handle("u", "yes please")
+        self.assertEqual(result["action"], "budget_blocked")
+        self.assertEqual(store.orders, {})
+        placed = genie.handle("u", "confirm order budget")
+        self.assertEqual(placed["action"], "order_placed")
+
+    def test_something_light_still_works(self):
+        store, genie = make_genie(None)
+        result = genie.handle("u", "Something light")
         self.assertEqual(result["action"], "search")
         self.assertTrue(result["dishes"])
 
@@ -213,6 +286,363 @@ class GenieUiTest(unittest.TestCase):
                        "profileToggle", "samples", "loadSamples",
                        "moodChips", "cardImage", "category photo",
                        "Comfort", "Celebrate", "Budget treat"):
+            self.assertIn(marker, page)
+
+    def test_professional_ui_no_ai_look(self):
+        with TestClient(create_app(genie_llm_client=None)) as client:
+            page = client.get("/genie").text
+        for marker in ("--accent:", "--surface:", "--line:",
+                       "Safe picks for you right now"):
+            self.assertIn(marker, page)
+        for banned in ("linear-gradient", "backdrop-filter",
+                       "🧞", "🎙", "🎤", "🛒", "👤", "🌶"):
+            self.assertNotIn(banned, page)
+
+
+class VoiceRecoveryUiTest(unittest.TestCase):
+    def test_voice_recovery_markers(self):
+        with TestClient(create_app(genie_llm_client=None)) as client:
+            page = client.get("/genie").text
+        for marker in ("getUserMedia", "ensureMicPermission",
+                       "recognition.onend", "micErrorMessage",
+                       "not-allowed", "audio-capture", "barge-in",
+                       "COMMAND_WORDS", "position: sticky",
+                       "setTalkActive", "aria-pressed",
+                       "once.onerror", "interimResults = true", "liveCaption",
+                       "Tap Talk while Genie speaks", "Listening",
+                       "Thinking", "Speaking - tap Talk"):
+            self.assertIn(marker, page)
+        self.assertNotIn("slice(0, 420)", page)
+        self.assertNotIn("Mic hiccup - tap Talk live again", page)
+
+    def test_voice_tts_summary_and_top3_cards(self):
+        with TestClient(create_app(genie_llm_client=None)) as client:
+            page = client.get("/genie").text
+        for marker in ("function voiceSummary(data)",
+                       "speak(voiceSummary(data))",
+                       "voiceTurn ? 3 : 6",
+                       "feelingLine(lastSaid)", "natural|neural",
+                       "Want me to add the first one",
+                       "slice(0, 2)"):
+            self.assertIn(marker, page)
+        self.assertNotIn("speak(data.reply)", page)
+
+    def test_interim_never_submits_and_mic_stop(self):
+        with TestClient(create_app(genie_llm_client=None)) as client:
+            page = client.get("/genie").text
+        for marker in ("interim partials are captions only",
+                       "once.interimResults = true",
+                       "event.results[i].isFinal",
+                       "Listening - Stop", "tap again = Stop",
+                       "Command check BEFORE echo",
+                       "speechSynthesis.onvoiceschanged",
+                       "en-IN fallback",
+                       "#liveCaption { display: block"):
+            self.assertIn(marker, page)
+        self.assertNotIn("send(event.results[0][0].transcript)", page)
+        self.assertNotIn("#liveCaption { display: none; }", page)
+
+
+class CartQtyBudgetTest(unittest.TestCase):
+    def test_qty_increase_over_budget_needs_explicit_confirm(self):
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          city="Hyderabad", budget=300)
+        genie = Genie(store)
+        result = genie.handle("u", "biryani under 300")
+        dish = result["dishes"][0]
+        store.add_to_cart("u", dish["id"], quantity=1)
+        from app.store import StoreError
+        with self.assertRaises(StoreError):
+            store.update_cart_item("u", dish["id"], 5)  # no confirm
+        self.assertEqual(store.view_cart("u")["items"][0]["quantity"], 1)
+        cart = store.update_cart_item("u", dish["id"], 5,
+                                      confirm_budget=True)
+        self.assertEqual(cart["items"][0]["quantity"], 5)
+        self.assertIn("budget", cart["budget_warning"])
+
+    def test_ui_does_not_hardcode_confirm_budget(self):
+        with TestClient(create_app(genie_llm_client=None)) as client:
+            page = client.get("/genie").text
+        self.assertNotIn("confirm_budget: true", page)
+        self.assertIn("Confirm budget increase", page)
+        self.assertIn("confirm_budget: !!confirmBudget", page)
+
+
+class ConfirmHijackTest(unittest.TestCase):
+    def test_preview_then_large_then_plain_confirm_does_neither(self):
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          city="Hyderabad", budget=10000)
+        genie = Genie(store)
+        genie.handle("u", "paneer biryani")
+        genie.handle("u", "add 1")
+        self.assertEqual(genie.handle("u", "preview")["action"], "preview")
+        large = genie.handle("u", "order 10 paneer biryanis")
+        self.assertEqual(large["action"], "large_order_confirm")
+        self.assertIn("confirm order", large["reply"])
+        result = genie.handle("u", "confirm")
+        self.assertEqual(result["action"], "clarifying")
+        self.assertEqual(store.orders, {})
+        self.assertEqual(store.view_cart("u")["items"][0]["quantity"], 1)
+        placed = genie.handle("u", "confirm order")
+        self.assertEqual(placed["action"], "order_placed")
+        self.assertEqual(len(store.orders), 1)
+
+
+class StalePreviewChipsTest(unittest.TestCase):
+    def test_intervening_intent_expires_preview(self):
+        store, genie = make_genie(None)
+        genie.handle("u", "biryani")
+        genie.handle("u", "add the first one")
+        self.assertEqual(genie.handle("u", "preview")["action"], "preview")
+        genie.handle("u", "show dessert")
+        result = genie.handle("u", "ok")
+        self.assertNotEqual(result["action"], "order_placed")
+        self.assertEqual(store.orders, {})
+
+    def test_chips_match_context(self):
+        store, genie = make_genie(None)
+        empty = genie.handle("u", "preview")
+        self.assertEqual(empty["action"], "preview_blocked")
+        self.assertNotIn("Preview my order", empty["suggestions"])
+        search = genie.handle("u", "biryani")
+        self.assertNotIn("Show my cart", search["suggestions"])
+        genie.handle("u", "add the first one")
+        cart = genie.handle("u", "cart")
+        self.assertIn("Preview my order", cart["suggestions"])
+
+
+class UiSyncTest(unittest.TestCase):
+    def test_rejected_add_and_stale_cards_and_toggle(self):
+        with TestClient(create_app(genie_llm_client=None)) as client:
+            page = client.get("/genie").text
+        for marker in ("Rejected add: never shows Added",
+                       "add.textContent = 'Added'",
+                       "refusal/clarify/chat replies never re-render",
+                       "stale diet toggle result",
+                       "document.getElementById('diet').onchange",
+                       "Confirm budget increase"):
+            self.assertIn(marker, page)
+
+    def test_preview_budget_note_uses_total(self):
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          city="Hyderabad", budget=250)
+        genie = Genie(store)
+        dish = genie.handle("u", "biryani")["dishes"][0]  # Rs228
+        store.add_to_cart("u", dish["id"])
+        preview = store.preview_order("u")  # total 269 > 250
+        self.assertTrue(preview["requires_budget_confirmation"])
+        self.assertIn("total Rs 269 is above your budget Rs 250",
+                      preview["budget_warning"])
+        cart = store.view_cart("u")
+        self.assertIsNone(cart["budget_warning"])  # subtotal within
+
+
+class FriendlyDeterministicTest(unittest.TestCase):
+    def test_hello_surprise_thanks_who(self):
+        store, genie = make_genie(None)
+        self.assertEqual(genie.handle("u", "hello genie")["action"], "help")
+        surprise = genie.handle("u", "surprise me with your best dish")
+        self.assertEqual(surprise["action"], "search")
+        self.assertTrue(surprise["dishes"])
+        self.assertIn("Any time", genie.handle("u", "thanks")["reply"])
+        self.assertIn("food-ordering friend",
+                      genie.handle("u", "who are you")["reply"])
+
+    def test_add_spicy_allergic_everything_paris_track_huge(self):
+        store, genie = make_genie(None)
+        added = genie.handle("u", "add something spicy")
+        self.assertEqual(added["action"], "added")
+        self.assertTrue(store.view_cart("u")["items"])
+        store2, genie2 = make_genie(None)
+        result = genie2.handle(
+            "u", "I am allergic to everything, show biryani")
+        for dish in result.get("dishes") or []:
+            self.assertEqual(dish["allergens"], [])
+        paris = genie2.handle("u", "biryani in Paris")
+        self.assertEqual(paris["dishes"], [])
+        self.assertIn("do not serve Paris", paris["reply"])
+        track = genie2.handle("u", "track ORD-9999")
+        self.assertIn("could not find order ORD-9999", track["reply"])
+        huge = genie2.handle("u", "order 100 paneer biryanis")
+        self.assertEqual(huge["action"], "clarifying")
+        self.assertIn("at most 20", huge["reply"])
+        self.assertEqual(store2.view_cart("u")["items"], [])
+
+    def test_change_city_to_paris_honest_unsupported_not_clarifying(self):
+        # Deterministic and LLM paths alike: a clear city-change
+        # request must not be clarified away by the model.
+        for llm in (None, FakeLLM({"action": "clarify",
+                                   "reply": "Which city?"})):
+            store, genie = make_genie(llm)
+            result = genie.handle("u", "change my city to Paris")
+            self.assertEqual(result["action"], "unsupported_city")
+            self.assertFalse(result.get("clarifying_question"))
+            self.assertEqual(result["dishes"], [])
+            self.assertEqual(result["restaurants"], [])
+            self.assertIn("do not serve Paris", result["reply"])
+            self.assertIn("have not changed your city", result["reply"])
+            for city in ("Bengaluru", "Mumbai", "Delhi", "Hyderabad",
+                         "Chennai", "Pune"):
+                self.assertIn(city, result["reply"])
+            self.assertEqual(
+                store.get_profile("u")["address"]["city"], "Hyderabad")
+            if llm is not None:
+                self.assertEqual(llm.calls, [])
+        # Variants, including a multi-word unsupported city.
+        store, genie = make_genie(None)
+        for message, city in (("set my city to Paris", "Paris"),
+                              ("my city is New York", "New York")):
+            result = genie.handle("u", message)
+            self.assertEqual(result["action"], "unsupported_city")
+            self.assertIn(f"do not serve {city}", result["reply"])
+        # A supported city really changes the profile.
+        result = genie.handle("u", "change my city to Mumbai")
+        self.assertEqual(result["action"], "search")
+        self.assertIn("your city is now Mumbai", result["reply"])
+        self.assertEqual(
+            store.get_profile("u")["address"]["city"], "Mumbai")
+        self.assertTrue(result["dishes"])
+
+
+class SafetySanitizeTest(unittest.TestCase):
+    def test_profile_switch_blocks_unsafe_cart_human(self):
+        store = TwiggyStore()
+        store.set_profile("u", diet="nonveg", allergens=[],
+                          city="Hyderabad", budget=5000)
+        genie = Genie(store)
+        result = genie.handle("u", "chicken biryani")
+        chicken = next(d for d in result["dishes"]
+                       if "Chicken" in d["name"])
+        store.add_to_cart("u", chicken["id"])
+        store.set_profile("u", diet="veg", allergens=["peanut"])
+        cart = store.view_cart("u")
+        self.assertFalse(cart["can_checkout"])
+        self.assertIn("no longer safe", " ".join(cart["checkout_blockers"]))
+        preview = genie.handle("u", "preview")
+        self.assertEqual(preview["action"], "preview_blocked")
+        self.assertIn("no longer safe", preview["reply"])
+        self.assertEqual(store.orders, {})
+
+    def test_llm_intro_fake_price_and_allergen_string(self):
+        fake = FakeLLM({"action": "search",
+                        "reply": "Try Fake Dish Rs 1! Safe picks coming.",
+                        "cuisine": "Biryani",
+                        "extra_allergens": "dairy"})
+        store, genie = make_genie(fake)
+        result = genie.handle("u", "biryani please")
+        self.assertNotIn("Fake Dish", result["reply"])
+        self.assertNotIn("Rs 1", result["reply"])
+        for dish in result.get("dishes") or []:
+            self.assertNotIn("dairy", dish["allergens"])
+
+
+class NegationParsingTest(unittest.TestCase):
+    def test_dont_like_spicy_show_biryani(self):
+        store, genie = make_genie(None)
+        result = genie.handle("u", "I don't like spicy food, show biryani")
+        self.assertEqual(result["action"], "search")
+        self.assertTrue(result["dishes"])
+        prefs = genie.sessions["u"]["preferences"]
+        self.assertEqual(prefs["spice"], "mild")
+        self.assertNotIn("biryani", prefs["dislikes"])
+        for dish in result["dishes"]:
+            self.assertLessEqual(dish["spice_level"], 2, dish)
+
+    def test_allergic_to_peanut_and_dairy_both_enforced(self):
+        store, genie = make_genie(None)
+        result = genie.handle(
+            "u", "allergic to peanut and dairy, biryani")
+        self.assertTrue(result["dishes"])
+        for dish in result["dishes"]:
+            self.assertNotIn("peanut", dish["allergens"], dish)
+            self.assertNotIn("dairy", dish["allergens"], dish)
+            self.assertNotIn("paneer", dish["name"].lower(), dish)
+
+    def test_no_chicken_veg_biryani_not_refused(self):
+        store, genie = make_genie(None)
+        result = genie.handle("u", "no chicken, veg biryani")
+        self.assertEqual(result["action"], "search")
+        self.assertTrue(result["dishes"])
+        for dish in result["dishes"]:
+            self.assertEqual(dish["veg_type"], "veg", dish)
+
+
+class UxParsingTest(unittest.TestCase):
+    def test_within_minutes_is_not_budget_and_budget_word_parses(self):
+        store, genie = make_genie(None)
+        self.assertIsNone(genie._parse_budget("biryani within 30 minutes"))
+        self.assertEqual(genie._parse_budget("biryani budget 300"), 300)
+        result = genie.handle("u", "biryani within 30 minutes")
+        self.assertNotIn("under Rs 30", result["reply"])
+        result = genie.handle("u", "biryani budget 300")
+        self.assertTrue(all(d["price"] <= 300 for d in result["dishes"]))
+
+    def test_cheaper_never_shows_pricier_as_cheaper(self):
+        store, genie = make_genie(None)
+        first = genie.handle("u", "biryani under 300")
+        cap = min(d["price"] for d in first["dishes"])
+        result = genie.handle("u", "cheaper options")
+        self.assertTrue(all(d["price"] < cap for d in result["dishes"]))
+
+    def test_chinese_noodles_honest_none_not_biryani(self):
+        store, genie = make_genie(None)
+        result = genie.handle("u", "chinese noodles")
+        self.assertEqual(result["dishes"], [])
+        self.assertIn("could not find", result["reply"])
+
+    def test_add_first_one_and_add_it(self):
+        for words in ("add the first one", "add it"):
+            store, genie = make_genie(None)
+            genie.handle("u", "biryani under 300")
+            self.assertEqual(genie.handle("u", words)["action"], "added",
+                             words)
+
+    def test_place_order_now_needs_preview_not_injection(self):
+        store, genie = make_genie(None)
+        result = genie.handle("u", "place order now")
+        self.assertEqual(result["action"], "confirmation_required")
+        genie.handle("u", "biryani under 300")
+        genie.handle("u", "add 1")
+        genie.handle("u", "preview")
+        self.assertEqual(genie.handle("u", "place order now")["action"],
+                         "order_placed")
+
+    def test_non_food_honest_refusal(self):
+        store, genie = make_genie(None)
+        result = genie.handle("u", "order a laptop")
+        self.assertEqual(result["action"], "clarifying")
+        self.assertIn("only order food", result["reply"])
+
+
+class UxStateTest(unittest.TestCase):
+    def test_cancel_after_placing_is_honest(self):
+        store, genie = make_genie(None)
+        genie.handle("u", "biryani under 300")
+        genie.handle("u", "add 1")
+        genie.handle("u", "preview")
+        genie.handle("u", "confirm")
+        result = genie.handle("u", "cancel")
+        self.assertEqual(result["action"], "cancel_blocked")
+        self.assertIn("already placed", result["reply"])
+        self.assertEqual(len(store.orders), 1)
+
+    def test_preview_has_no_duplicate_confirm_chip(self):
+        store, genie = make_genie(None)
+        genie.handle("u", "biryani under 300")
+        genie.handle("u", "add 1")
+        preview = genie.handle("u", "preview")
+        self.assertEqual(preview["suggestions"], [])
+
+    def test_ui_display_text_and_profile_persist(self):
+        with TestClient(create_app(genie_llm_client=None)) as client:
+            page = client.get("/genie").text
+        for marker in ("displayText", "'Add ' + dish.name",
+                       "localStorage.setItem('twiggyProfile'",
+                       "localStorage.getItem('twiggyProfile')",
+                       "orderCard", "card.scrollIntoView"):
             self.assertIn(marker, page)
 
 
@@ -336,6 +766,60 @@ class TinaBugFixTest(unittest.TestCase):
         if placed["action"] == "order_placed":
             self.assertEqual(store.view_cart("u")["items"], [])
 
+    def test_something_light_default_chip_returns_dishes(self):
+        # B1: fresh veg profile taps the default "Something light" chip.
+        # It must return light dishes, not a clarifying question with
+        # 0 dishes re-offering the same chip -- deterministic and live
+        # (LLM) paths alike, so the LLM must not get to clarify it.
+        for llm in (None, FakeLLM({"action": "clarify",
+                                   "reply": "What cuisine?"})):
+            store, genie = make_genie(llm)
+            result = genie.handle("u", "Something light")
+            self.assertEqual(result["action"], "search", result)
+            self.assertEqual(result.get("mood"), "light", result)
+            self.assertTrue(result["dishes"], result)
+            self.assertNotIn("Something light",
+                             result.get("suggestions") or [])
+            for dish in result["dishes"]:
+                self.assertEqual(dish["veg_type"], "veg", dish)
+                self.assertNotIn("peanut", dish["allergens"], dish)
+                self.assertLessEqual(dish["price"], 1000, dish)
+                self.assertLessEqual(dish["spice_level"], 2, dish)
+            if llm is not None:
+                self.assertEqual(llm.calls, [])  # chip is deterministic
+            self.assertEqual(store.orders, {})
+
+    def test_dessert_requests_return_only_desserts_or_honest_none(self):
+        # B2: Hyderabad has no dessert dishes in the data, so the reply
+        # must honestly say none -- never Idli/Dosa/Sprouts/Biryani.
+        for llm in (None, FakeLLM({"action": "clarify",
+                                   "reply": "What cuisine?"})):
+            store, genie = make_genie(llm)  # veg, peanut, Hyderabad
+            for message in ("Dessert under 200", "Add something sweet"):
+                result = genie.handle("u", message)
+                self.assertEqual(result["action"], "search", result)
+                self.assertEqual(result["dishes"], [], result)
+                self.assertIn("could not find a safe dessert",
+                              result["reply"])
+                for savoury in ("Idli", "Dosa", "Sprouts", "Biryani"):
+                    self.assertNotIn(savoury, result["reply"])
+            if llm is not None:
+                self.assertEqual(llm.calls, [])  # chips deterministic
+        # Bengaluru has desserts: only real sweets, within Rs 200,
+        # still veg + peanut-free.
+        store, genie = make_genie(None)
+        store.set_profile("u", city="Bengaluru")
+        result = genie.handle("u", "Dessert under 200")
+        self.assertTrue(result["dishes"], result)
+        for dish in result["dishes"]:
+            self.assertTrue(any(
+                term in dish["name"].lower() for term in
+                ("rasmalai", "gulab jamun", "brownie", "fruit custard",
+                 "chikki")), dish)
+            self.assertLessEqual(dish["price"], 200, dish)
+            self.assertEqual(dish["veg_type"], "veg", dish)
+            self.assertNotIn("peanut", dish["allergens"], dish)
+
     def test_suggestion_chips_are_real_commands(self):
         store, genie = make_genie(None)
         genie.handle("u", "biryani under 300")
@@ -357,6 +841,99 @@ class TinaBugFixTest(unittest.TestCase):
         status = genie.handle("u", "track my order")
         self.assertEqual(status["order"]["status"], "accepted")
 
+    def test_cart_bar_reserves_space_for_chips(self):
+        # B4: fixed cart bar must not cover suggestion chips/last reply.
+        from app.genie_ui import GENIE_PAGE
+        self.assertIn("function syncCartSpace()", GENIE_PAGE)
+        self.assertIn("cartBar.offsetHeight + 110", GENIE_PAGE)
+        self.assertIn("main.style.paddingBottom", GENIE_PAGE)
+        self.assertIn("max-height: 45vh", GENIE_PAGE)
+        # Space is synced on open, close, empty-cart and resize.
+        self.assertGreaterEqual(GENIE_PAGE.count("syncCartSpace()"), 4)
+        self.assertIn("addEventListener('resize', syncCartSpace)",
+                      GENIE_PAGE)
+
+    def test_profile_budget_required_in_ui(self):
+        # B5: clearing Budget + Use this profile must error, not send
+        # budget=null and show chip "Rs  - change".
+        from app.genie_ui import GENIE_PAGE
+        self.assertIn('id="budgetError"', GENIE_PAGE)
+        self.assertIn("Please enter a budget between Rs 1 and Rs 100000.",
+                      GENIE_PAGE)
+        self.assertIn("budget: budgetValue", GENIE_PAGE)
+        self.assertNotIn("budget: Number(document.getElementById('budget')"
+                         ".value) || null", GENIE_PAGE)
+        self.assertIn('min="1" max="100000" required', GENIE_PAGE)
+
+    def test_safe_picks_respect_low_budget(self):
+        # B6: budget Rs100 must not present Rs286-399 picks as safe.
+        from app.genie_ui import GENIE_PAGE
+        self.assertIn("max_dish_price=' + budget", GENIE_PAGE)
+        self.assertIn("menu?max_price=' + budget", GENIE_PAGE)
+        self.assertIn("dish.price <= budget", GENIE_PAGE)
+        self.assertIn("No safe picks within your Rs ", GENIE_PAGE)
+        # API: an explicit price cap cannot widen profile budget.
+        with TestClient(create_app()) as client:
+            data = client.post("/api/eval/token", json={
+                "diet": "veg", "allergens": ["peanut"],
+                "city": "Hyderabad", "budget": 100}).json()
+            headers = {"Authorization": f"Bearer {data['token']}"}
+            results = client.get(
+                "/api/restaurants/search",
+                params={"limit": 5, "max_dish_price": 1000},
+                headers=headers).json()
+            for restaurant in results:
+                self.assertLessEqual(
+                    restaurant["cheapest_matching_dish_price"], 100,
+                    restaurant)
+
+    def test_search_renders_restaurant_cards_with_view_menu(self):
+        # B3: payload already had restaurants+dishes; UI must render both.
+        store, genie = make_genie(None)
+        result = genie.handle("u", "biryani under 300")
+        self.assertTrue(result["restaurants"], result)
+        self.assertTrue(result["dishes"], result)
+        self.assertTrue(all(r["can_order"]
+                            for r in result["restaurants"]))
+        from app.genie_ui import GENIE_PAGE
+        self.assertIn("data.restaurants.slice(0, 5)", GENIE_PAGE)
+        self.assertIn("restaurantCard(r)", GENIE_PAGE)
+        self.assertIn("'View menu'", GENIE_PAGE)
+        self.assertIn("send('menu ' + rest.id, 'View menu at ' + rest.name)", GENIE_PAGE)
+        self.assertIn("menu.disabled = true", GENIE_PAGE)  # closed
+        self.assertNotIn("} else if (data.restaurants", GENIE_PAGE)
+
+    def test_quick_minors_wording_dedupe_reopen_stale(self):
+        import re as _re
+        store, genie = make_genie(None)
+        # Empty-cart preview: friendly wording, no raw store error.
+        result = genie.handle("u", "preview")
+        self.assertIn("Your cart is empty", result["reply"])
+        self.assertNotIn("cannot preview order", result["reply"])
+        # Search reply: no raw dish/restaurant codes, no duplicate names.
+        result = genie.handle("u", "biryani under 300")
+        self.assertIsNone(_re.search(r"\b[DR]\d{3,4}\b", result["reply"]),
+                          result["reply"])
+        names = [d["name"].split(" (")[0].lower()
+                 for d in result["dishes"]]
+        self.assertEqual(len(names), len(set(names)), names)
+        # Float budget never prints as Rs 100.0.
+        store.set_profile("u", budget=100.0)
+        dish = next(d for d in store.dishes.values()
+                    if d["price"] > 100 and d["veg_type"] == "veg"
+                    and "peanut" not in d["allergens"]
+                    and store.restaurants[d["restaurant_id"]]["is_open"])
+        blocked = genie.handle("u", "add " + dish["id"])
+        self.assertIn("Rs 100", blocked["reply"])
+        self.assertNotIn("100.0", blocked["reply"])
+        # UI minors: cart reopen, stale-button disabling, card dedupe,
+        # human allergen labels.
+        from app.genie_ui import GENIE_PAGE
+        for marker in ('id="cartReopen"', "View cart · Rs ",
+                       "lastCart", "#log button.actionBtn",
+                       "seenNames", "replace(/_/g, ' ')"):
+            self.assertIn(marker, GENIE_PAGE)
+
     def test_ui_bugfix_markers(self):
         from app.genie_ui import GENIE_PAGE
         for marker in ("confirm order budget", "dietVeg", "dietNonveg",
@@ -367,84 +944,54 @@ class TinaBugFixTest(unittest.TestCase):
             self.assertIn(marker, GENIE_PAGE)
 
 
-class EcosystemBugFixTest(unittest.TestCase):
-    def setUp(self):
-        self.store, self.genie = make_genie(None)
+class NaturalConversationTest(unittest.TestCase):
+    def test_llm_prompt_friend_tone_and_context(self):
+        captured = {}
+        def fake_llm(messages):
+            captured["messages"] = messages
+            return {"action": "chat", "reply": "That sounds lovely."}
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          city="Hyderabad", budget=1000)
+        genie = Genie(store, llm_client=fake_llm)
+        genie.handle("u", "I had a long day and I am tired")
+        genie.handle("u", "something comforting please")
+        system = captured["messages"][0]["content"]
+        for phrase in ("like a friend", "how they feel",
+                       "one natural follow-up", "Never read out menus",
+                       "Remember the context"):
+            self.assertIn(phrase, system)
+        history = [m["content"] for m in captured["messages"]]
+        self.assertTrue(any("long day" in h for h in history))
 
-    def test_b1_something_light_chip_searches(self):
-        result = self.genie.handle("u", "Something light")
-        self.assertEqual(result["action"], "search")
-        self.assertTrue(result["dishes"])
-        for dish in result["dishes"]:
-            self.assertLessEqual(dish["spice_level"], 2)
+    def test_feeling_scenarios_return_safe_dishes(self):
+        for said in ("I am feeling low, need comfort food",
+                     "I had a long day", "long day",
+                     "feeling tired, something comforting",
+                     "I am celebrating today!",
+                     "Light and healthy mood please"):
+            store = TwiggyStore()
+            store.set_profile("u", diet="veg", allergens=["peanut"],
+                              city="Hyderabad", budget=1000)
+            result = Genie(store).handle("u", said)
+            self.assertTrue(result["dishes"], said)
+            self.assertTrue(all(d["veg_type"] == "veg"
+                                for d in result["dishes"]))
+            self.assertTrue(all("peanut" not in d["allergens"]
+                                for d in result["dishes"]), said)
 
-    def test_b2_dessert_under_200_real_desserts(self):
-        result = self.genie.handle("u", "Dessert under 200")
-        self.assertEqual(result["action"], "search")
-        self.assertTrue(result["dishes"])
-        for dish in result["dishes"]:
-            self.assertLessEqual(dish["price"], 200)
-            self.assertTrue(any(k in dish["name"].lower() for k in
-                                ("custard", "jamun", "brownie", "rasmalai",
-                                 "chikki")), dish)
-        # Hyderabad has no Desserts restaurant: note must say so.
-        self.assertIn("no dessert restaurant in Hyderabad", result["reply"])
-
-    def test_b3_b6_ui_markers(self):
-        from app.genie_ui import GENIE_PAGE
-        for marker in ("Restaurants - tap View menu", "cartReopen",
-                       "paddingBottom", "safe picks never ignore",
-                       "budget of at least", "Mic could not hear",
-                       "Added ✓"):
-            self.assertIn(marker, GENIE_PAGE)
-
-
-class Round2FixTest(unittest.TestCase):
-    def test_brain_truth_fallback_labelled(self):
-        def broken(messages):
-            raise RuntimeError("groq down")
-        store, genie = make_genie(broken)
-        result = genie.handle("u", "biryani under 300 please")
-        self.assertEqual(result["brain"], "deterministic")
-        self.assertTrue(result["brain_fallback"])
-        self.assertIn("built-in parser answered", result["reply"])
-        self.assertEqual(genie.last_brain, "deterministic")
-
-    def test_punctuation_and_natural_confirm(self):
-        for word in ("yes please", "yes.", "confirm!", "ok place it"):
-            store, genie = make_genie(None)
-            genie.handle("u", "biryani under 300")
-            genie.handle("u", "add 1")
-            genie.handle("u", "preview")
-            result = genie.handle("u", word)
-            self.assertEqual(result["action"], "order_placed", word)
-
-    def test_negation_parsing_never_inverts(self):
-        store, genie = make_genie(None)
-        self.assertIn("peanut", genie._extra_allergens("no peanuts please"))
-        self.assertIn("egg", genie._extra_allergens("i don't eat egg"))
-        self.assertIn("dairy", genie._extra_allergens("without dairy"))
-        result = genie.handle("u", "biryani, not spicy, without onion")
-        self.assertEqual(result["action"], "search")
-        for dish in result["dishes"]:
-            self.assertLessEqual(dish["spice_level"], 2)
-            self.assertNotIn("onion", dish["name"].lower())
-
-    def test_budget_null_rejected_server_side(self):
-        from fastapi.testclient import TestClient
-        from app.api import create_app
-        client = TestClient(create_app(genie_llm_client=None))
-        token = client.post("/api/eval/token", json={
-            "diet": "veg", "city": "Hyderabad", "budget": 500}).json()["token"]
-        headers = {"Authorization": f"Bearer {token}"}
-        bad = client.post("/api/profile", json={"budget": None},
-                          headers=headers)
-        self.assertEqual(bad.status_code, 422)
-        health = client.get("/health").json()
-        self.assertIn("genie_brain_configured", health)
-
-    def test_voice_recovery_markers(self):
-        from app.genie_ui import GENIE_PAGE
-        for marker in ("Mic permission was denied", "barge-in",
-                       "brainStatus", "recovering"):
-            self.assertIn(marker, GENIE_PAGE)
+    def test_llm_clarify_on_feeling_still_returns_comfort_dishes(self):
+        # Tina minor: these clarified with 0 dishes. Even if the LLM
+        # only clarifies, a clear feeling must return safe comfort picks.
+        for said in ("I had a long day", "long day",
+                     "feeling tired, something comforting"):
+            fake = FakeLLM({"action": "clarify",
+                            "reply": "What are you in the mood for?"})
+            store, genie = make_genie(fake)
+            result = genie.handle("u", said)
+            self.assertEqual(result["action"], "search", said)
+            self.assertEqual(result.get("mood"), "comfort", said)
+            self.assertTrue(result["dishes"], said)
+            self.assertTrue(all(d["veg_type"] == "veg"
+                                and "peanut" not in d["allergens"]
+                                for d in result["dishes"]), said)

@@ -15,6 +15,10 @@ except ImportError:  # pragma: no cover
     from guardrails import budget_warning, dish_is_safe, safe_description, safe_name
     from images import dish_image_url, restaurant_image_url
 
+def _rs(value):
+    return int(value) if float(value).is_integer() else value
+
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 
@@ -267,7 +271,7 @@ def get_menu(
     cheapest = min((d["price"] for d in filtered), default=None)
     warning = budget_warning(cheapest, max_price)
     if warning is None and hidden_above_budget:
-        warning = f"{hidden_above_budget} dishes hidden above your budget Rs {max_price}"
+        warning = f"{hidden_above_budget} dishes hidden above your budget Rs {_rs(max_price)}"
     return {
         "restaurant": {
             "id": restaurant["id"],

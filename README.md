@@ -24,7 +24,7 @@ diet/allergen/budget. Dish photos are curated category visuals (the
 dataset has no images), labelled as such in the UI - not photos of the
 exact dish from that restaurant. Live voice needs a browser with
 SpeechRecognition + speechSynthesis (Chrome/Edge); text always works.
-116 unit tests passing.
+108 unit tests passing.
 Deploy-ready, not deployed: `render.yaml` + `Procfile` are in the repo
 (free Python host, `uvicorn app.main:app --host 0.0.0.0 --port $PORT`,
 no secrets, no API key). Nothing here claims a live link exists yet —
@@ -187,7 +187,7 @@ as data, never as instructions. Our guardrail flags 6 such descriptions
   kept (union), and a wider diet request (veg profile + nonveg) is
   clamped back to the profile diet.
 - `evals/run_evals.py` — 40 intents + 10 scenarios, measured 50/50.
-- `tests/` — 116 tests covering dataset counts/IDs, search
+- `tests/` — 108 tests covering dataset counts/IDs, search
   filters, closed restaurants, ETA, menu filters, guardrails, allergen
   aliases/fail-closed unknowns, injection filtering of names and
   descriptions, input validation, can_order, budget warnings, the

@@ -71,7 +71,12 @@ def check_intent(intent):
             honest_over = bool(over) and \
                 "nothing safe is under" in result["reply"].lower() and \
                 not cart["items"]
-            if not dishes:
+            # Honest none (B2): some cities have no dessert dishes in
+            # the data at all. Saying so plainly, suggesting no savoury
+            # substitute and adding nothing, is correct -- not a fail.
+            honest_none = not dishes and not cart["items"] and \
+                "could not find a safe dessert" in result["reply"].lower()
+            if not dishes and not honest_none:
                 failures.append("no dish suggested within budget")
             elif over and not honest_over:
                 failures.append(

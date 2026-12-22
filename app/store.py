@@ -64,6 +64,10 @@ CONFIRMATION_TTL_SECONDS = 300  # preview confirmation is valid for 5 minutes
 # Sentinel for set_profile merge semantics: omitted != explicitly cleared.
 UNSET = object()
 
+def _rs(value):
+    return int(value) if float(value).is_integer() else value
+
+
 ORDER_STAGES = ["placed", "accepted", "preparing", "out_for_delivery", "delivered"]
 
 
@@ -196,8 +200,9 @@ class TwiggyStore:
         safe, reasons = dish_is_safe(dish, diet=profile["diet"],
                                      allergens=profile["allergens"])
         if not safe:
+            human = "; ".join(r.replace("_", " ") for r in reasons)
             raise GuardrailError(
-                f"dish {dish['id']} blocked: {'; '.join(reasons)}")
+                f"{dish['name']} is not safe for your profile: {human}")
 
     def _subtotal(self, cart):
         return sum(self.dishes[dish_id]["price"] * qty
@@ -241,7 +246,7 @@ class TwiggyStore:
                 and not confirm_budget:
             raise GuardrailError(
                 f"adding this takes the cart to Rs {new_subtotal}, above your "
-                f"budget Rs {profile['budget']}; confirm to continue")
+                f"budget Rs {_rs(profile['budget'])}; confirm to continue")
         # All checks passed: only now mutate.
         if switching:
             cart = {"restaurant_id": None, "items": {}}
@@ -275,7 +280,7 @@ class TwiggyStore:
                     and not confirm_budget:
                 raise GuardrailError(
                     f"this takes the cart to Rs {new_subtotal}, above your "
-                    f"budget Rs {profile['budget']}; confirm to continue")
+                    f"budget Rs {_rs(profile['budget'])}; confirm to continue")
             cart["items"][dish_id] = quantity
         else:
             del cart["items"][dish_id]
@@ -316,6 +321,18 @@ class TwiggyStore:
             reasons.append(f"minimum order is Rs {MIN_ORDER_RS}; add Rs {MIN_ORDER_RS - subtotal} more")
         if restaurant is not None and not restaurant.get("is_open"):
             reasons.append("restaurant is closed and cannot accept orders")
+        # Profile switch: items added under an old profile may now be
+        # unsafe. Checkout blocks with a human reason, never silently.
+        for dish_id in cart["items"]:
+            dish = self.dishes[dish_id]
+            safe, why = dish_is_safe(
+                dish, diet=profile["diet"],
+                allergens=profile["allergens"])
+            if not safe:
+                human = "; ".join(r.replace("_", " ") for r in why)
+                reasons.append(
+                    f"{dish['name']} is no longer safe for your "
+                    f"profile ({human}); remove it before checkout")
         return {
             "user_id": user_id,
             "restaurant_id": cart["restaurant_id"],
@@ -328,7 +345,10 @@ class TwiggyStore:
             "min_order_rs": MIN_ORDER_RS,
             "min_order_remaining": max(0, MIN_ORDER_RS - subtotal) if items else MIN_ORDER_RS,
             "budget": profile["budget"],
-            "budget_warning": budget_warning(subtotal, profile["budget"]) if items else None,
+            "budget_warning": (f"cart subtotal Rs {_rs(subtotal)} is above "
+                               f"your budget Rs {_rs(profile['budget'])}"
+                               if items and profile["budget"] is not None
+                               and subtotal > profile["budget"] else None),
             "can_checkout": not reasons,
             "checkout_blockers": reasons,
         }
@@ -412,7 +432,7 @@ class TwiggyStore:
             "tax": tax,
             "total": total,
             "budget": profile["budget"],
-            "budget_warning": (f"total Rs {total} is above your budget Rs {profile['budget']}"
+            "budget_warning": (f"total Rs {total} is above your budget Rs {_rs(profile['budget'])}"
                                if over_budget else view["budget_warning"]),
             "requires_budget_confirmation": over_budget,
             "eta_minutes": eta,
@@ -463,7 +483,7 @@ class TwiggyStore:
             raise StoreError(f"minimum order is Rs {MIN_ORDER_RS}")
         if profile["budget"] is not None and total > profile["budget"] and not confirm_budget:
             raise GuardrailError(
-                f"total Rs {total} is above your budget Rs {profile['budget']}; "
+                f"total Rs {total} is above your budget Rs {_rs(profile['budget'])}; "
                 "confirm the budget to place this order")
 
         record["used"] = True
