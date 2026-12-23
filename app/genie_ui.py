@@ -291,6 +291,15 @@ GENIE_PAGE = """<!DOCTYPE html>
               border: 1px solid var(--line); border-radius: 16px;
               padding: 16px; box-shadow: var(--shadow); }
   #chatCard .railTitle { margin-top: 2px; }
+  /* Chat-first landing: Genie chat is home, dense browse is the
+     second tab - one tap, same cards/flow, nothing removed. */
+  #tabBar { display: flex; gap: 8px; margin: 16px 0 2px;
+            background: #efefef; border-radius: 999px; padding: 4px;
+            max-width: 520px; }
+  #tabBar button { flex: 1; border-radius: 999px; background: transparent;
+                   color: var(--muted); border: 0; padding: 11px 16px; }
+  #tabBar button.active { background: var(--ink); color: #fff; }
+  #browsePanel[hidden], #chatCard[hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
     .msg, #samples:empty, .typing span, .liveDot, .genieWave, .genieBob { animation: none; }
     button, .dish, .rest { transition: none; }
@@ -367,6 +376,11 @@ GENIE_PAGE = """<!DOCTYPE html>
       </div>
       <p><button id="start">Use this profile</button> <button id="profileCancel" class="ghost">Cancel</button></p>
     </section>
+      <nav id="tabBar" role="tablist" aria-label="Genie views">
+        <button id="tabChat" role="tab" aria-selected="true" class="active">Chat with Genie</button>
+        <button id="tabBrowse" role="tab" aria-selected="false">Browse food</button>
+      </nav>
+      <div id="browsePanel" hidden>
       <div class="offerRow" id="offerRow" aria-label="Offers">
         <button class="offer a" data-said="dessert under 200">
           <strong>Dessert under Rs 200</strong>
@@ -389,6 +403,7 @@ GENIE_PAGE = """<!DOCTYPE html>
       <p class="railTitle">More dishes to explore</p>
       <p class="railSub">More safe dishes from the same menus, rotated so the page stays fresh.</p>
       <div id="moreDishes" class="dishGrid"></div>
+      </div>
     </div>
   </section>
 
@@ -992,6 +1007,20 @@ const CATEGORY_TILES = [
   ['Something spicy', 'I need a spicy kick', '1565557623262-b51c2513a641', 'Full heat first'],
   ['Comfort food', "I'm feeling low, need comfort food", '1546833999-b9f581a1996d', 'Warm and filling']
 ];
+let currentTab = 'chat';
+function showTab(name) {
+  currentTab = name;
+  document.getElementById('chatCard').hidden = name !== 'chat';
+  document.getElementById('browsePanel').hidden = name !== 'browse';
+  const chat = document.getElementById('tabChat');
+  const browse = document.getElementById('tabBrowse');
+  chat.classList.toggle('active', name === 'chat');
+  browse.classList.toggle('active', name === 'browse');
+  chat.setAttribute('aria-selected', name === 'chat' ? 'true' : 'false');
+  browse.setAttribute('aria-selected', name === 'browse' ? 'true' : 'false');
+}
+document.getElementById('tabChat').onclick = () => showTab('chat');
+document.getElementById('tabBrowse').onclick = () => showTab('browse');
 function renderCategoryRail() {
   const rail = document.getElementById('categoryRail');
   if (!rail) return;
@@ -1065,6 +1094,10 @@ let liveMode = false;
 const sendQueue = [];
 async function send(message, displayText, voiceTurn) {
   if (!message.trim()) return null;
+  // Chat is home: every ask lands in chat where reply/cards/preview/
+  // tracking render. Add and View menu stay on the tapped tab so
+  // browsing dish -> restaurant -> menu -> Add never yanks away.
+  if (!/^(add |menu )/.test(message)) showTab('chat');
   if (!token) {
     addMsg('Connecting to Genie… one second, then try again.', 'genie');
     return null;

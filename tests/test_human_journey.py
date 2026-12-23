@@ -282,6 +282,38 @@ class DenseFoodFirstTests(unittest.TestCase):
                       self.html)
         self.assertIn(".offerRow { grid-template-columns: 1fr; }", self.html)
 
+class ChatFirstLandingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from app.genie_ui import GENIE_PAGE
+        cls.html = GENIE_PAGE
+
+    def test_chat_home_browse_second_tab_dense_kept(self):
+        # Landing is chat: browse panel starts hidden, chat tab active,
+        # dense offers/categories/rails all still present one tap away.
+        self.assertIn('id="tabBar"', self.html)
+        self.assertIn('id="tabChat" role="tab" aria-selected="true" class="active">Chat with Genie', self.html)
+        self.assertIn('id="tabBrowse" role="tab" aria-selected="false">Browse food', self.html)
+        self.assertIn('<div id="browsePanel" hidden>', self.html)
+        self.assertNotIn('<section id="chatCard" hidden>', self.html)
+        for marker in ("offerRow", "categoryRail", "popularRests",
+                       "moreDishes", "samples", "Ask Genie",
+                       "function showTab(name)",
+                       "showTab('browse')", "showTab('chat')"):
+            self.assertIn(marker, self.html)
+        # Browse panel wraps the dense rails, chat card sits outside it.
+        self.assertLess(self.html.index('id="browsePanel"'),
+                        self.html.index('id="offerRow"'))
+        self.assertLess(self.html.index('id="moreDishes"'),
+                        self.html.index('id="chatCard"'))
+
+    def test_asks_land_in_chat_add_menu_stay_on_tab(self):
+        # Reply/cards/preview/tracking render in chat; Add and
+        # View menu keep the tapped tab (browse flow uninterrupted).
+        self.assertIn("if (!/^(add |menu )/.test(message)) showTab('chat');",
+                      self.html)
+        self.assertIn("aria-selected", self.html)
+
 class GenieMascotTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
