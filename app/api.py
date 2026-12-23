@@ -13,6 +13,7 @@ advance_order / simulate_tick are deliberately NOT exposed to eval users.
 """
 
 import math
+import os
 from contextlib import asynccontextmanager
 from typing import Annotated, Optional, Union
 
@@ -20,6 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt
 
 try:
@@ -164,13 +166,35 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
     token_store = token_store or TokenStore()
 
     # --- MCP server: exact 7 tools, identity from the bearer token ---
+    # FastMCP's default DNS-rebinding allowlist only trusts localhost,
+    # so the deployed public host got 421 Invalid Host header on every
+    # live MCP call while localhost tests passed. Allow the deployed
+    # Render host (and any host named in the environment) explicitly;
+    # protection stays on for every other Host/Origin.
+    public_hosts = ["twiggy-genie-e36d.onrender.com"]
+    for env_name in ("RENDER_EXTERNAL_HOSTNAME", "MCP_ALLOWED_HOSTS"):
+        for host in (os.environ.get(env_name) or "").split(","):
+            host = host.strip()
+            if host and host not in public_hosts:
+                public_hosts.append(host)
+    allowed_hosts = (["127.0.0.1:*", "localhost:*", "[::1]:*"]
+                     + public_hosts
+                     + [f"{host}:*" for host in public_hosts])
+    allowed_origins = (["http://127.0.0.1:*", "http://localhost:*",
+                        "https://127.0.0.1:*", "https://localhost:*"]
+                       + [f"https://{host}" for host in public_hosts]
+                       + [f"https://{host}:*" for host in public_hosts])
     mcp = FastMCP(
         "twiggy-genie",
         instructions="Order food safely. Search, check the menu, add to cart, "
                      "preview, confirm with the confirmation_id, then place.",
         stateless_http=True,
         json_response=True,
-        streamable_http_path="/",
+        streamable_http_path="/mcp",
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=allowed_hosts,
+            allowed_origins=allowed_origins),
     )
 
     def _user():
@@ -474,7 +498,7 @@ def create_app(store=None, token_store=None, genie_llm_client=_UNSET):
             _raise_http(exc)
 
     # MCP over Streamable HTTP at /mcp; auth middleware wraps everything.
-    app.mount("/mcp", mcp.streamable_http_app())
+    app.mount("", mcp.streamable_http_app())
     app.add_middleware(AuthMiddleware, token_store=token_store)
     return app
 

@@ -211,6 +211,40 @@ class McpAuditTest(unittest.TestCase):
             current_user_id.reset(token)
 
 
+    def test_mcp_public_render_host_not_421(self):
+        # Regression: FastMCP's localhost-only default host allowlist
+        # rejected the deployed Render hostname (421) while every
+        # localhost MCP test passed, so live MCP was broken.
+        init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05",
+                           "capabilities": {},
+                           "clientInfo": {"name": "probe",
+                                          "version": "1"}}}
+        for base, expected in (
+                ("https://twiggy-genie-e36d.onrender.com", 200),
+                ("http://127.0.0.1:8000", 200),
+                ("https://evil.example.com", 421)):
+            with TestClient(create_app(genie_llm_client=None),
+                            base_url=base,
+                            raise_server_exceptions=False) as client:
+                token = client.post(
+                    "/api/eval/token", json={}).json()["token"]
+                headers = {
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/json, text/event-stream"}
+                response = client.post("/mcp", headers=headers,
+                                       json=init)
+                self.assertEqual(response.status_code, expected,
+                                 (base, response.text[:200]))
+                if expected == 200:
+                    listed = client.post(
+                        "/mcp", headers=headers,
+                        json={"jsonrpc": "2.0", "id": 2,
+                              "method": "tools/list", "params": {}})
+                    self.assertEqual(listed.status_code, 200, base)
+                    self.assertIn("search_restaurants", listed.text)
+
+
 class GuardrailsAuditTest(unittest.TestCase):
     def test_allergen_list_phrasings_never_leak_dairy(self):
         for message in ("biryani, no peanut, no dairy",
