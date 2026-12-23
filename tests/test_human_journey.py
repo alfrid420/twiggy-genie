@@ -222,11 +222,11 @@ class HumanLiveFailUiTests(unittest.TestCase):
         sorbet = dish_image_url({"name": "Mango Sorbet Cup",
                                  "id": "S0001", "source": "supplemental",
                                  "category": "dessert"})
-        self.assertIn("Mango%20Sorbet", sorbet)
+        self.assertIn("mango%20ice%20cream", sorbet)
         yogurt = dish_image_url({"name": "Baked Yogurt with Berries",
                                  "id": "S0003", "source": "supplemental",
                                  "category": "dessert"})
-        self.assertIn("Yogurt", yogurt)
+        self.assertIn("yoghurt", yogurt)
         soup = dish_image_url({"name": "Tomato Basil Soup",
                                "id": "S0006", "source": "supplemental",
                                "category": "soup"})
@@ -251,3 +251,101 @@ class ProfessionalPolishTests(unittest.TestCase):
             self.assertIn(marker, self.html)
         for banned in ("linear-gradient", "backdrop-filter"):
             self.assertNotIn(banned, self.html)
+
+class DenseFoodFirstTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from app.genie_ui import GENIE_PAGE
+        cls.html = GENIE_PAGE
+
+    def test_offers_categories_and_rails_fill_page(self):
+        for marker in ("offerRow", "Dessert under Rs 200",
+                       "Warm soup, ready fast", "Budget treat",
+                       "What are you craving?", "categoryRail",
+                       "CATEGORY_TILES", "renderCategoryRail",
+                       "Popular restaurants near you", "popularRests",
+                       "More dishes to explore", "moreDishes",
+                       "Ask Genie", "max-width: 1240px",
+                       "rotated.slice(0, 8)", "rotated.slice(8, 20)",
+                       "limit=12", "restaurantCard(r)"):
+            self.assertIn(marker, self.html)
+        # Category tiles are real commands, incl. supplemental dessert/soup.
+        for said in ("dessert under 200", "'soup'", "something light",
+                     "Show me biryani food"):
+            self.assertIn(said, self.html)
+        for banned in ("linear-gradient", "backdrop-filter"):
+            self.assertNotIn(banned, self.html)
+
+    def test_mobile_dense_two_column_no_blank(self):
+        self.assertIn("grid-template-columns: repeat(2,1fr)", self.html)
+        self.assertIn("#categoryRail { grid-template-columns: repeat(3,1fr)",
+                      self.html)
+        self.assertIn(".offerRow { grid-template-columns: 1fr; }", self.html)
+
+class GenieMascotTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from app.genie_ui import GENIE_PAGE
+        cls.html = GENIE_PAGE
+
+    def test_waving_genie_replaces_g_icon(self):
+        for marker in ("GENIE_SVG", "genieWave", "genieBob",
+                       "Twiggy Genie mascot waving hi", "genieAvatar",
+                       "emptyState", "emptyMascot", "Hi, I am your Genie",
+                       "document.getElementById('avatar').innerHTML",
+                       "div.appendChild(genieAvatar())"):
+            self.assertIn(marker, self.html)
+        self.assertNotIn('id="avatar">G<', self.html)
+        self.assertNotIn(">G</text>", self.html)
+
+class TinaRemainingFailTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from app.genie_ui import GENIE_PAGE
+        cls.html = GENIE_PAGE
+
+    def test_exact_photos_for_named_dishes(self):
+        from app.images import dish_image_url
+        cases = {
+            "Mango Sorbet Cup": "mango%20ice%20cream",
+            "Baked Yogurt with Berries": "yoghurt",
+            "Clear Vegetable Soup": "Wintermelonsoup",
+            "Millet Khichdi": "millet%20khichdi",
+            "Khichdi": "Khichadi",
+            "Sweet Corn Soup": "Corn%20Chowder",
+            "Upma": "upma",
+            "Paneer Tikka Salad": "Paneer%20tikka%20and%20salad",
+            "Quinoa Salad": "Quinoa%20Salad",
+            "Idli Sambar": "Idli%20with%20sambar",
+        }
+        for name, marker in cases.items():
+            url = dish_image_url({"name": name, "id": "D0001"})
+            self.assertIn(marker, url, name)
+            self.assertNotIn("unsplash", url, name)
+
+    def test_profile_in_hero_no_jump_no_duplicate(self):
+        # Panel sits before offers/rails, beside its toggle.
+        self.assertLess(self.html.index('id="profileCard"'),
+                        self.html.index('id="offerRow"'))
+        self.assertIn("profileUpdatedMsg", self.html)
+        self.assertIn("One profile bubble ever", self.html)
+        self.assertIn("railsUpdating", self.html)
+        self.assertIn("myProfileSig", self.html)
+        self.assertIn("Promise.all", self.html)
+
+    def test_stale_preview_and_added_and_menu(self):
+        self.assertIn("Placing/Cancel) goes away", self.html)
+        self.assertIn("restore preview buttons", self.html)
+        self.assertIn("syncAddedButtons(lastCart);\n    document.getElementById('send')",
+                      self.html)
+        self.assertIn("block: 'nearest'", self.html)
+        self.assertNotIn("block: 'start'", self.html)
+        # Dishes render before restaurant cards in search results.
+        self.assertIn("Dish cards first (food first)", self.html)
+
+    def test_garbled_llm_token_dropped(self):
+        store, g = make(llm=lambda m: {
+            "action": "search", "dish_term": "biryani",
+            "reply": "Great picks for you6 today!"})
+        r = g.handle("u", "show me something tasty please")
+        self.assertNotIn("you6", r["reply"])

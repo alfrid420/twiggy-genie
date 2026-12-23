@@ -14,7 +14,7 @@ GENIE_PAGE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Twiggy Genie</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2224%22 fill=%22%23ea580c%22/><text x=%2250%22 y=%2268%22 font-size=%2254%22 text-anchor=%22middle%22>G</text></svg>">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%20120%20120%27%3E%3Crect%20width%3D%27120%27%20height%3D%27120%27%20rx%3D%2724%27%20fill%3D%27%23fff4e5%27/%3E%3Ccircle%20cx%3D%2760%27%20cy%3D%2758%27%20r%3D%2734%27%20fill%3D%27%2335c9bb%27/%3E%3Cpath%20d%3D%27M28%2048c4-20%2017-30%2032-30s28%2010%2032%2030c-19-9-45-9-64%200z%27%20fill%3D%27%23e23744%27/%3E%3Ccircle%20cx%3D%2760%27%20cy%3D%2742%27%20r%3D%278%27%20fill%3D%27%23f6c453%27/%3E%3Ccircle%20cx%3D%2747%27%20cy%3D%2762%27%20r%3D%274%27%20fill%3D%27%23173b38%27/%3E%3Ccircle%20cx%3D%2773%27%20cy%3D%2762%27%20r%3D%274%27%20fill%3D%27%23173b38%27/%3E%3Cpath%20d%3D%27M47%2076c8%208%2018%208%2026%200%27%20fill%3D%27none%27%20stroke%3D%27%23173b38%27%20stroke-width%3D%275%27%20stroke-linecap%3D%27round%27/%3E%3C/svg%3E">
 <style>
   :root { --accent: #e23744; --accent-dark: #c81e2b; --ink: #1c1c1c;
           --muted: #696969; --line: #e8e8e8; --surface: #ffffff;
@@ -24,7 +24,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
          Helvetica, Arial, sans-serif; margin: 0; background: var(--bg);
          color: var(--ink); -webkit-font-smoothing: antialiased; }
-  main { max-width: 960px; margin: 0 auto; padding: 0 16px 220px; }
+  main { max-width: 1240px; margin: 0 auto; padding: 0 20px 220px; }
   button { background: var(--accent); color: #fff; border: 1px solid var(--accent);
            border-radius: 8px; padding: 10px 18px; font-size: 15px;
            font-weight: 600; cursor: pointer; }
@@ -40,11 +40,28 @@ GENIE_PAGE = """<!DOCTYPE html>
                       background: var(--surface); }
   #hero { background: var(--surface); border-bottom: 1px solid var(--line);
           margin: 0 -16px 20px; padding: 20px 16px 24px; }
-  #hero .inner { max-width: 928px; margin: 0 auto; }
+  #hero .inner { max-width: 1200px; margin: 0 auto; }
   #hero .brand { display: flex; align-items: center; gap: 12px; }
-  .logo { width: 44px; height: 44px; border-radius: 10px; display: grid;
-          place-items: center; font-size: 22px; font-weight: 800; color: #fff;
-          background: var(--accent); flex: none; }
+  .logo { width: 58px; height: 58px; border-radius: 16px; display: grid;
+          place-items: center; flex: none; overflow: hidden;
+          background: #fff4e5; border: 1px solid #f3ddba; }
+  .logo svg, .genieAvatar svg, #emptyState svg { width: 100%; height: 100%;
+          display: block; }
+  .genieAvatar { display: inline-grid; place-items: center; width: 34px;
+          height: 34px; border-radius: 50%; overflow: hidden; flex: none;
+          background: #fff4e5; border: 1px solid #f3ddba;
+          vertical-align: -10px; margin-right: 8px; }
+  #emptyState { display: flex; align-items: center; gap: 16px;
+          padding: 8px 4px 18px; }
+  #emptyState .mascot { width: 104px; height: 104px; flex: none; }
+  #emptyState strong { font-size: 17px; display: block; margin-bottom: 4px; }
+  #emptyState span { color: var(--muted); font-size: 14px; line-height: 1.6; }
+  .genieWave { transform-origin: 78px 52px; animation: genieWave 1.8s ease-in-out infinite; }
+  @keyframes genieWave { 0%,100% { transform: rotate(0deg); }
+                         50% { transform: rotate(-16deg); } }
+  .genieBob { animation: genieBob 3s ease-in-out infinite; }
+  @keyframes genieBob { 0%,100% { transform: translateY(0); }
+                        50% { transform: translateY(-3px); } }
   .logo.listening { outline: 3px solid rgba(226,55,68,.35); }
   .logo.speaking { outline: 3px solid rgba(226,55,68,.6); }
   h1 { font-size: 28px; margin: 0; letter-spacing: -.02em; }
@@ -71,6 +88,10 @@ GENIE_PAGE = """<!DOCTYPE html>
                    border: 1px solid var(--line); border-radius: 999px;
                    padding: 11px 16px; font-size: 14px; font-weight: 500; }
   .menuSection { border-left: 4px solid var(--accent); }
+  /* Profile panel lives in the hero beside its toggle: opening it
+     is always on-screen, never a jump to below the food rails. */
+  #profileCard { margin: 14px 0 4px; scroll-margin-top: 16px; }
+  .railsUpdating { opacity: .45; pointer-events: none; }
   .samplesTitle { margin: 24px 0 12px; font-size: 18px; font-weight: 700;
                   border-left: 4px solid var(--accent); padding-left: 10px; }
   .dish, .rest { transition: transform .15s ease, box-shadow .15s ease; }
@@ -85,7 +106,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   .liveDot { width: 10px; height: 10px; border-radius: 50%; flex: none;
              background: #4ade80; animation: blink 1.2s infinite; }
   #samples { display: grid; gap: 14px; padding-bottom: 28px;
-             grid-template-columns: repeat(auto-fill,minmax(200px,1fr)); }
+             grid-template-columns: repeat(auto-fill,minmax(215px,1fr)); }
   #samples:empty { display: none; }
   .card { background: var(--surface); border: 1px solid var(--line);
           border-radius: var(--radius); padding: 16px; margin-bottom: 14px;
@@ -113,7 +134,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   .typing span:nth-child(2) { animation-delay: .2s; }
   .typing span:nth-child(3) { animation-delay: .4s; }
   @keyframes blink { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(210px,1fr));
+  .cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(215px,1fr));
            gap: 14px; align-self: stretch; padding-bottom: 28px;
            margin-bottom: 8px; }
   .dish, .rest { background: var(--surface); color: var(--ink);
@@ -170,7 +191,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   .step.done { color: var(--ink); font-weight: 600; }
   .step.done .dot { background: var(--accent); color: #fff; }
   #composer { position: fixed; left: 50%; transform: translateX(-50%);
-              bottom: 0; width: min(960px, 100%); display: flex; gap: 8px;
+              bottom: 0; width: min(1240px, 100%); display: flex; gap: 8px;
               padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
               background: var(--surface); border-top: 1px solid var(--line);
               z-index: 6; }
@@ -202,15 +223,15 @@ GENIE_PAGE = """<!DOCTYPE html>
      solid surfaces only - no gradients, glass or decorative clutter. */
   body { font-size: 15px; line-height: 1.55; }
   main { padding-top: 4px; }
-  #hero { padding: 26px 16px 28px; }
-  .greet { margin-top: 26px; }
+  #hero { padding: 18px 20px 20px; margin: 0 -20px 14px; }
+  .greet { margin-top: 14px; }
   .greet small { font-size: 14.5px; }
-  .samplesTitle { margin-top: 28px; font-size: 19px; }
-  #samples, .cards { gap: 16px; }
+  .samplesTitle { margin-top: 18px; font-size: 19px; }
+  #samples, .cards { gap: 14px; }
   .dish, .rest { padding: 14px; border-radius: 14px; }
   .dish h3, .rest h3 { font-size: 16.5px; font-weight: 650;
                        letter-spacing: -.01em; margin-top: 12px; }
-  .dish img, .rest img { height: 172px; border-radius: 10px; }
+  .dish img, .rest img { height: 158px; border-radius: 10px; }
   .meta { font-size: 13px; line-height: 1.6; }
   .price { font-size: 17px; letter-spacing: -.01em; }
   .addrow { margin-top: 14px; padding-top: 12px;
@@ -234,14 +255,55 @@ GENIE_PAGE = """<!DOCTYPE html>
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
   .card { border-radius: 14px; padding: 18px; }
   #cartBar { border-radius: 16px; padding: 18px; }
+
+  /* Dense food-first home: offers, category rail, restaurant and
+     dish rails fill the page like Swiggy/Zomato - no blank bands,
+     solid surfaces, one accent, no gradients/glass/clutter. */
+  .offerRow { display: grid; gap: 12px; margin: 16px 0 4px;
+              grid-template-columns: repeat(3, 1fr); }
+  .offer { text-align: left; border-radius: 14px; padding: 16px 18px;
+           color: #fff; border: 0; min-height: 96px; }
+  .offer strong { display: block; font-size: 19px; letter-spacing: -.01em; }
+  .offer span { display: block; margin-top: 4px; font-size: 13px;
+                font-weight: 500; opacity: .92; }
+  .offer.a { background: #e23744; } .offer.b { background: #1c1c1c; }
+  .offer.c { background: #b26a00; }
+  .offer:hover { filter: brightness(1.06); }
+  .railTitle { margin: 22px 0 10px; font-size: 19px; font-weight: 700;
+               letter-spacing: -.01em; border-left: 4px solid var(--accent);
+               padding-left: 10px; }
+  .railSub { color: var(--muted); font-size: 13px; margin: -6px 0 12px 14px; }
+  #categoryRail { display: grid; gap: 12px;
+                  grid-template-columns: repeat(auto-fill,minmax(128px,1fr)); }
+  .catTile { background: var(--surface); color: var(--ink); text-align: left;
+             border: 1px solid var(--line); border-radius: 14px; padding: 8px;
+             box-shadow: var(--shadow); }
+  .catTile img { width: 100%; height: 84px; object-fit: cover;
+                 border-radius: 10px; display: block; background: #eee; }
+  .catTile strong { display: block; margin: 8px 2px 2px; font-size: 14px; }
+  .catTile span { display: block; margin: 0 2px 4px; color: var(--muted);
+                  font-size: 12px; font-weight: 500; }
+  .catTile:hover { border-color: var(--accent); background: var(--surface); }
+  .dishGrid { display: grid; gap: 14px; padding-bottom: 6px;
+              grid-template-columns: repeat(auto-fill,minmax(215px,1fr)); }
+  .dishGrid:empty { display: none; }
+  #chatCard { margin-top: 22px; background: var(--surface);
+              border: 1px solid var(--line); border-radius: 16px;
+              padding: 16px; box-shadow: var(--shadow); }
+  #chatCard .railTitle { margin-top: 2px; }
   @media (prefers-reduced-motion: reduce) {
-    .msg, #samples:empty, .typing span, .liveDot { animation: none; }
+    .msg, #samples:empty, .typing span, .liveDot, .genieWave, .genieBob { animation: none; }
     button, .dish, .rest { transition: none; }
   }
   @media (max-width: 640px) {
     main { padding: 0 12px 190px; }
     #hero { margin: 0 -12px 16px; padding: 16px 12px 20px; }
-    .cards, #samples { grid-template-columns: repeat(auto-fill,minmax(158px,1fr)); }
+    .cards, #samples, .dishGrid { grid-template-columns: repeat(2,1fr); }
+    .offerRow { grid-template-columns: 1fr; }
+    .offer { min-height: 0; padding: 13px 16px; }
+    #categoryRail { grid-template-columns: repeat(3,1fr); gap: 9px; }
+    .catTile img { height: 62px; }
+    #chatCard { padding: 12px; }
     .dish img, .rest img, .imgfallback { height: 110px; }
     .msg { max-width: 92%; }
     .row { grid-template-columns: 1fr; }
@@ -261,7 +323,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   <section id="hero">
     <div class="inner">
       <div class="brand">
-        <div class="logo" id="avatar">G</div>
+        <div class="logo" id="avatar" role="img" aria-label="Twiggy Genie mascot waving hi"></div>
         <div>
           <h1>Twiggy Genie</h1>
           <p class="tag">Order food by just talking - from any AI assistant, over MCP.</p>
@@ -278,41 +340,67 @@ GENIE_PAGE = """<!DOCTYPE html>
             id="dietNonveg" class="dietBtn">Non-veg</button></span>
         <button id="profileToggle">Vegetarian · Hyderabad · no peanut · Rs 1000 - change</button>
       </div>
+    <section class="card hidden" id="profileCard">
+      <strong>Your profile</strong>
+      <div class="row">
+        <div><label>Diet</label>
+          <select id="diet">
+            <option value="veg">Vegetarian</option>
+            <option value="jain">Jain</option>
+            <option value="vegan">Vegan</option>
+            <option value="egg">Eggetarian</option>
+            <option value="nonveg">Non-veg</option>
+          </select></div>
+        <div><label>City</label>
+          <select id="city">
+            <option>Hyderabad</option><option>Bengaluru</option>
+            <option>Mumbai</option><option>Delhi</option>
+            <option>Chennai</option><option>Pune</option>
+          </select></div>
+      </div>
+      <div class="row">
+        <div><label>Allergies (comma separated)</label>
+          <input id="allergens" value="peanut" placeholder="peanut, dairy"></div>
+        <div><label>Budget (Rs)</label>
+          <input id="budget" type="number" value="1000" min="1" max="100000" required>
+          <div id="budgetError" class="meta" role="alert" style="color:#b91c1c"></div></div>
+      </div>
+      <p><button id="start">Use this profile</button> <button id="profileCancel" class="ghost">Cancel</button></p>
+    </section>
+      <div class="offerRow" id="offerRow" aria-label="Offers">
+        <button class="offer a" data-said="dessert under 200">
+          <strong>Dessert under Rs 200</strong>
+          <span>Actual sweet cards, safe for your profile</span></button>
+        <button class="offer b" data-said="soup">
+          <strong>Warm soup, ready fast</strong>
+          <span>Gentle bowls for light and sick days</span></button>
+        <button class="offer c" data-said="Budget treat please">
+          <strong>Budget treat</strong>
+          <span>Big flavour inside your budget, no auto-add</span></button>
+      </div>
+      <p class="railTitle">What are you craving?</p>
+      <p class="railSub">Tap a category - Genie only shows dishes safe for your diet, allergies and budget.</p>
+      <div id="categoryRail"></div>
       <p class="samplesTitle">Safe picks for you right now</p>
       <div id="samples"></div>
+      <p class="railTitle">Popular restaurants near you</p>
+      <p class="railSub">Open places in your city - tap View menu to see safe dishes.</p>
+      <div id="popularRests" class="dishGrid"></div>
+      <p class="railTitle">More dishes to explore</p>
+      <p class="railSub">More safe dishes from the same menus, rotated so the page stays fresh.</p>
+      <div id="moreDishes" class="dishGrid"></div>
     </div>
   </section>
 
-  <section class="card hidden" id="profileCard">
-    <strong>Your profile</strong>
-    <div class="row">
-      <div><label>Diet</label>
-        <select id="diet">
-          <option value="veg">Vegetarian</option>
-          <option value="jain">Jain</option>
-          <option value="vegan">Vegan</option>
-          <option value="egg">Eggetarian</option>
-          <option value="nonveg">Non-veg</option>
-        </select></div>
-      <div><label>City</label>
-        <select id="city">
-          <option>Hyderabad</option><option>Bengaluru</option>
-          <option>Mumbai</option><option>Delhi</option>
-          <option>Chennai</option><option>Pune</option>
-        </select></div>
-    </div>
-    <div class="row">
-      <div><label>Allergies (comma separated)</label>
-        <input id="allergens" value="peanut" placeholder="peanut, dairy"></div>
-      <div><label>Budget (Rs)</label>
-        <input id="budget" type="number" value="1000" min="1" max="100000" required>
-        <div id="budgetError" class="meta" role="alert" style="color:#b91c1c"></div></div>
-    </div>
-    <p><button id="start">Use this profile</button> <button id="profileCancel" class="ghost">Cancel</button></p>
-  </section>
 
   <div id="connecting">Connecting to Genie…</div>
   <section id="chatCard">
+    <p class="railTitle">Ask Genie</p>
+    <div id="emptyState"><div class="mascot" id="emptyMascot" role="img"
+      aria-label="Genie waving hi"></div><div>
+      <strong>Hi, I am your Genie</strong>
+      <span>Ask for a craving, tap a category, or talk live - I check
+      diet, allergies and budget before anything is added.</span></div></div>
     <div id="liveBar"><span class="liveDot" aria-hidden="true"></span><span id="liveStatus">Listening</span>
       <span id="liveCaption" aria-live="polite"></span>
       <span style="flex:1"></span>
@@ -409,25 +497,64 @@ function el(tag, cls, text) {
 function scrollDown() {
   window.scrollTo({top: document.body.scrollHeight, behavior: 'smooth'});
 }
-function addMsg(text, who, animate) {
+
+const GENIE_SVG = `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <g class="genieBob">
+    <path d="M42 92c10 8 26 8 36 0-3 9-10 14-18 14S45 101 42 92z" fill="#7dd3c8"/>
+    <path d="M48 104c6 5 18 5 24 0-4 6-20 6-24 0z" fill="#38b2a6"/>
+    <path d="M38 66c0-10 10-16 22-16s22 6 22 16l-4 28H42z" fill="#147d73"/>
+    <path d="M50 52h20l-10 34z" fill="#f6c453"/>
+    <path d="M40 62c-10 2-16 9-17 18l11 3c1-6 4-10 9-13z" fill="#2ec4b6"/>
+    <g class="genieWave">
+      <path d="M79 60c9-3 15-11 16-21l11 2c-1 14-9 25-21 30z" fill="#2ec4b6"/>
+      <circle cx="101" cy="38" r="8" fill="#2ec4b6"/>
+      <path d="M97 30v-8M104 31l4-7M92 33l-5-6" stroke="#2ec4b6" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <circle cx="34" cy="42" r="7" fill="#2ec4b6"/><circle cx="86" cy="42" r="7" fill="#2ec4b6"/>
+    <circle cx="60" cy="42" r="25" fill="#35c9bb"/>
+    <path d="M36 34c3-15 13-23 24-23s21 8 24 23c-14-7-34-7-48 0z" fill="#e23744"/>
+    <path d="M60 11c2-6 8-9 13-7-4 2-6 5-6 9z" fill="#f6c453"/>
+    <circle cx="60" cy="27" r="6" fill="#f6c453"/><circle cx="60" cy="27" r="3" fill="#147d73"/>
+    <circle cx="50" cy="43" r="3.2" fill="#173b38"/><circle cx="70" cy="43" r="3.2" fill="#173b38"/>
+    <circle cx="51" cy="42" r="1" fill="#fff"/><circle cx="71" cy="42" r="1" fill="#fff"/>
+    <path d="M50 54c6 6 14 6 20 0" fill="none" stroke="#173b38" stroke-width="3.5" stroke-linecap="round"/>
+    <circle cx="42" cy="52" r="5" fill="#ffb3ab" opacity=".85"/>
+    <circle cx="78" cy="52" r="5" fill="#ffb3ab" opacity=".85"/>
+  </g></svg>`;
+function genieAvatar() {
+  const span = el('span', 'genieAvatar');
+  span.innerHTML = GENIE_SVG;
+  span.setAttribute('aria-hidden', 'true');
+  return span;
+}
+document.getElementById('avatar').innerHTML = GENIE_SVG;
+document.getElementById('emptyMascot').innerHTML = GENIE_SVG;
+function addMsg(text, who, animate, noScroll) {
+  const empty = document.getElementById('emptyState');
+  if (empty) empty.remove();
   const div = el('div', 'msg ' + who);
+  const body = el('span', 'msgBody');
+  if (who === 'genie') div.appendChild(genieAvatar());
+  div.appendChild(body);
   log.appendChild(div);
   if (animate && who === 'genie') {
     const words = String(text).split(' ');
     let i = 0;
     const timer = setInterval(() => {
-      div.textContent = words.slice(0, ++i).join(' ');
+      body.textContent = words.slice(0, ++i).join(' ');
       if (i >= words.length) clearInterval(timer);
-      scrollDown();
+      if (!noScroll) scrollDown();
     }, 24);
   } else {
-    div.textContent = text;
+    body.textContent = text;
   }
-  scrollDown();
+  // Profile/menu updates must not yank the page to the bottom.
+  if (!noScroll) scrollDown();
   return div;
 }
 function showTyping() {
   const div = el('div', 'msg genie');
+  div.appendChild(genieAvatar());
   const dots = el('span', 'typing');
   dots.append(el('span'), el('span'), el('span'));
   div.appendChild(dots);
@@ -479,10 +606,14 @@ function dishCard(dish) {
     if (data && data.action === 'added') {
       add.textContent = 'Added';
       add.disabled = true;
-    } else {
+    } else if (data) {
       // Rejected add: never shows Added, button works again.
       add.textContent = 'Add';
       add.disabled = false;
+    } else {
+      // Queued behind another send: syncAddedButtons(lastCart)
+      // settles the true state when the queue drains.
+      syncAddedButtons(lastCart);
     }
   };
   row.appendChild(add);
@@ -527,17 +658,9 @@ function renderCards(data, voiceTurn) {
   // stale cards from an earlier search.
   if (!['search', 'menu', 'large_order_confirm', 'diet_switch_offer',
         'refused_with_alternative'].includes(data.action)) return;
-  // B3: search results show restaurant cards (with View menu) AND dish
-  // cards -- restaurants are not just a text list any more.
+  // Dish cards first (food first), restaurant cards after - never
+  // restaurants burying the dishes the user asked for.
   // Voice recommendations: top 3 dish cards only, never the whole menu.
-  if (!voiceTurn && data.action !== 'menu' &&
-      data.action !== 'closed_restaurant' &&
-      data.restaurants && data.restaurants.length) {
-    const grid = el('div', 'cards');
-    data.restaurants.slice(0, 5)
-      .forEach(r => grid.appendChild(restaurantCard(r)));
-    log.appendChild(grid);
-  }
   const dishes = data.action === 'closed_restaurant' ? []
     : data.dishes || (data.menu && data.menu.dishes) || [];
   const seenNames = new Set();
@@ -569,7 +692,9 @@ function renderCards(data, voiceTurn) {
       section.appendChild(grid);
     }
     log.appendChild(section);
-    section.scrollIntoView({behavior: 'auto', block: 'start'});
+    syncAddedButtons(lastCart);
+    // One gentle scroll, nearest edge: no jump past the menu.
+    section.scrollIntoView({behavior: 'auto', block: 'nearest'});
     return;
   }
   if (shown.length) {
@@ -577,6 +702,13 @@ function renderCards(data, voiceTurn) {
     shown.forEach(d => grid.appendChild(dishCard(d)));
     log.appendChild(grid);
   }
+  if (!voiceTurn && data.restaurants && data.restaurants.length) {
+    const grid = el('div', 'cards');
+    data.restaurants.slice(0, 5)
+      .forEach(r => grid.appendChild(restaurantCard(r)));
+    log.appendChild(grid);
+  }
+  syncAddedButtons(lastCart);
   scrollDown();
 }
 function syncCartSpace() {
@@ -843,7 +975,41 @@ function renderChips(suggestions) {
     chipsBox.appendChild(chip);
   });
 }
+const CATEGORY_TILES = [
+  ['Biryani', 'Show me biryani food', '1563379091339-03b21ab4a4f8', 'Dum, veg and chicken'],
+  ['South Indian', 'Show me south indian food', '1630383249896-424e482df921', 'Dosa, idli, upma'],
+  ['Chinese', 'Show me chinese food', '1585032226651-759b368d7246', 'Noodles and wok'],
+  ['North Indian', 'Show me north indian food', '1585937421612-70a008356fbe', 'Curries and breads'],
+  ['Healthy', 'Light and healthy mood please', '1512621776951-a57141f2eefd', 'Light and fresh'],
+  ['Street Food', 'Show me street food', '1601050690597-df0568f70950', 'Chaat and snacks'],
+  ['Seafood', 'Show me seafood food', '1606491956689-2ea866880c84', 'Cooked fish and prawn'],
+  ['Dessert', 'dessert under 200', '1563805042-7684c019e1cb', 'Sweet, under Rs 200'],
+  ['Soup', 'soup', '1547592166-23ac45744acd', 'Warm gentle bowls'],
+  ['Something light', 'something light', '1546069901-ba9599a7e63c', 'Easy on the stomach'],
+  ['Something spicy', 'I need a spicy kick', '1565557623262-b51c2513a641', 'Full heat first'],
+  ['Comfort food', "I'm feeling low, need comfort food", '1546833999-b9f581a1996d', 'Warm and filling']
+];
+function renderCategoryRail() {
+  const rail = document.getElementById('categoryRail');
+  if (!rail) return;
+  rail.replaceChildren();
+  CATEGORY_TILES.forEach(([label, said, photo, sub]) => {
+    const tile = el('button', 'catTile');
+    tile.appendChild(cardImage(
+      'https://images.unsplash.com/photo-' + photo +
+      '?auto=format&fit=crop&w=480&h=320&q=72&crop=entropy',
+      label + ' (category photo)'));
+    tile.appendChild(el('strong', '', label));
+    tile.appendChild(el('span', '', sub));
+    tile.onclick = () => send(said);
+    rail.appendChild(tile);
+  });
+  document.querySelectorAll('#offerRow .offer').forEach(btn => {
+    btn.onclick = () => send(btn.dataset.said);
+  });
+}
 function renderMoodChips() {
+  renderCategoryRail();
   const box = document.getElementById('moodChips');
   box.replaceChildren();
   box.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px';
@@ -922,17 +1088,26 @@ async function send(message, displayText, voiceTurn) {
     const data = await res.json();
     typing.remove();
     addMsg(data.reply || friendlyDetail(data.detail), 'genie',
-           !voiceTurn && data.action !== 'menu');
+           !voiceTurn && data.action !== 'menu',
+           data.action === 'menu');
     renderCards(data, voiceTurn || liveMode);
-    if (data.action === 'menu') {
-      const section = document.getElementById('menuSection');
-      if (section) section.scrollIntoView({behavior: 'auto',
-                                            block: 'start'});
-    }
     if (data.cart) renderCart(data.cart, data.action === 'cart');
     if (data.preview) renderPreview(data.preview);
     if (data.order) renderOrder(data.order);
-    if (data.action === 'order_placed') renderCart(null);
+    if (data.action === 'order_placed') {
+      // Placed: the preview card (Placing/Cancel) goes away.
+      document.querySelectorAll('.previewCard')
+        .forEach(c => c.remove());
+      renderCart(null);
+    } else if (/^confirm/.test(message)) {
+      // Confirm did not place: restore preview buttons, no stale
+      // Placing order / Cancelling labels left behind.
+      document.querySelectorAll('.previewCard button').forEach(b => {
+        b.disabled = false;
+        if (/Placing/.test(b.textContent)) b.textContent = 'Confirm order';
+        if (/Cancelling/.test(b.textContent)) b.textContent = 'Cancel';
+      });
+    }
     if (data.action === 'cancelled') {
       document.querySelectorAll('.previewCard')
         .forEach(c => c.remove());
@@ -949,28 +1124,48 @@ async function send(message, displayText, voiceTurn) {
     return null;
   } finally {
     sending = false;
+    syncAddedButtons(lastCart);
     document.getElementById('send').disabled = false;
     document.getElementById('text').focus();
     if (sendQueue.length) { const q = sendQueue.shift(); send(q[0], q[1], q[2]); }
   }
 }
 let samplesSeq = 0;
+function setRailsUpdating(on) {
+  ['samples', 'popularRests', 'moreDishes'].forEach(id => {
+    const node = document.getElementById(id);
+    if (node) {
+      node.classList.toggle('railsUpdating', !!on);
+      node.setAttribute('aria-busy', on ? 'true' : 'false');
+    }
+  });
+}
 async function loadSamples() {
   const mySeq = ++samplesSeq;
+  // Capture the exact profile these picks are for: a toggle during
+  // loading can never render stale non-veg picks under a veg header.
+  const myProfileSig = JSON.stringify(currentProfile());
+  const stale = () => mySeq !== samplesSeq ||
+    JSON.stringify(currentProfile()) !== myProfileSig;
+  setRailsUpdating(true);
   try {
     // B6: safe picks must respect the profile budget.
     const budget = Number(document.getElementById('budget').value) || 0;
     const search = await (await authFetch(
-      '/api/restaurants/search?limit=8&max_dish_price=' + budget)).json();
-    if (mySeq !== samplesSeq) return;  // stale diet toggle result
+      '/api/restaurants/search?limit=12&max_dish_price=' + budget)).json();
+    if (stale()) return;  // stale diet toggle result
     const box = document.getElementById('samples');
     const candidates = [];
     const usedPhotos = new Set();
     const usedNames = new Set();
-    for (const rest of (search.restaurants || search || [])) {
-      const menu = await (await authFetch(
-        '/api/restaurants/' + rest.id + '/menu?max_price=' + budget)).json();
-      const withinBudget = (menu.dishes || [])
+    const rests0 = search.restaurants || search || [];
+    // Parallel menus: rails refresh fast after a profile toggle.
+    const menus = await Promise.all(rests0.map(rest => authFetch(
+      '/api/restaurants/' + rest.id + '/menu?max_price=' + budget)
+      .then(r => r.json()).catch(() => ({dishes: []}))));
+    if (stale()) return;  // diet toggled meanwhile
+    rests0.forEach((rest, i) => {
+      const withinBudget = (menus[i].dishes || [])
         .filter(dish => dish.price <= budget)
         .sort((a, b) => a.price - b.price);
       for (const dish of withinBudget) {
@@ -982,18 +1177,35 @@ async function loadSamples() {
         dish.restaurant_name = rest.name;
         candidates.push(dish);
       }
-    }
+    });
     // Rotate picks by day + reload so safe picks surface more of the
     // real menu instead of the same cheapest six every time.
     const shift = candidates.length
       ? (new Date().getDate() + mySeq) % candidates.length : 0;
-    if (mySeq !== samplesSeq) return;  // diet toggled meanwhile
+    if (stale()) return;  // diet toggled meanwhile
     const rotated = candidates.slice(shift).concat(candidates.slice(0, shift));
     if (candidates.length) {
       // Swap only once new picks are ready: safe picks never blank.
+      // Dense home: 8 safe picks, popular restaurants, more dishes -
+      // all real search/menu data, same guardrails, no blank bands.
       const fragment = document.createDocumentFragment();
-      rotated.slice(0, 6).forEach(dish => fragment.appendChild(dishCard(dish)));
+      rotated.slice(0, 8).forEach(dish => fragment.appendChild(dishCard(dish)));
       box.replaceChildren(fragment);
+      const rests = (search.restaurants || search || [])
+        .filter(r => r.can_order !== false).slice(0, 8);
+      const restBox = document.getElementById('popularRests');
+      if (restBox && rests.length) {
+        const rf = document.createDocumentFragment();
+        rests.forEach(r => rf.appendChild(restaurantCard(r)));
+        restBox.replaceChildren(rf);
+      }
+      const moreBox = document.getElementById('moreDishes');
+      if (moreBox) {
+        const mf = document.createDocumentFragment();
+        rotated.slice(8, 20).forEach(dish => mf.appendChild(dishCard(dish)));
+        moreBox.replaceChildren(mf);
+      }
+      syncAddedButtons(lastCart);
     } else if (!box.children.length) {
       box.replaceChildren(el('div', 'meta',
         'No safe picks within your Rs ' + budget + ' budget right now. ' +
@@ -1005,6 +1217,8 @@ async function loadSamples() {
     if (!box.children.length) box.replaceChildren(el('div', 'meta',
       'Safe picks could not load right now - ask Genie below and it ' +
       'will find safe dishes for your profile.'));
+  } finally {
+    if (mySeq === samplesSeq) setRailsUpdating(false);
   }
 }
 let lastProfileSig = null;
@@ -1072,7 +1286,15 @@ async function startChat(announce, closeProfile) {
     ' - change';
   const profileSig = JSON.stringify(profile);
   if (announce && profileSig !== lastProfileSig) {
-    addMsg('Profile updated! Tell me what you are craving.', 'genie', true);
+    // One profile bubble ever, updated in place, no page jump:
+    // toggling veg/non-veg must not stack duplicates or scroll
+    // thousands of pixels to the chat at the bottom.
+    let bubble = document.getElementById('profileUpdatedMsg');
+    if (!bubble) {
+      bubble = addMsg('Profile updated! Tell me what you are craving.',
+                      'genie', false, true);
+      bubble.id = 'profileUpdatedMsg';
+    }
   }
   lastProfileSig = profileSig;
   renderChips(['Something light', 'Comfort food', 'Show my cart']);
@@ -1124,6 +1346,7 @@ document.getElementById('profileToggle').onclick = () => {
   card.classList.toggle('hidden');
   if (!card.classList.contains('hidden')) {
     snapshotProfile();  // open in place, no page jump
+    card.scrollIntoView({behavior: 'auto', block: 'nearest'});
     document.getElementById('diet').focus({preventScroll: true});
   }
 };
@@ -1407,7 +1630,7 @@ async function startLive() {
   liveBar.className = 'open';
   syncLiveSpace();
   setTalkActive(true);
-  liveBar.scrollIntoView({behavior: 'smooth', block: 'start'});
+  liveBar.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   listenAgain();
 }
 document.getElementById('liveTalk').onclick = startLive;

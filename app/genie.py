@@ -1023,8 +1023,11 @@ class Genie:
         # LLM intro must never invent a dish/price: drop any sentence
         # carrying money or a number; real cards carry real detail.
         sentences = re.split(r"(?<=[.!?])\s+", reply)
+        # Garbled glued tokens ("you6") from the model never reach
+        # the user: any sentence with a digit is dropped wholesale.
         kept = [x for x in sentences
-                if not re.search(r"(rs\.?|₹|rupees?|\d)", x, re.I)]
+                if not re.search(r"(rs\.?|₹|rupees?|\d)", x, re.I)
+                and not re.search(r"[A-Za-z]\d|\d[A-Za-z]", x)]
         return " ".join(kept).strip()[:600]
 
     def _is_actionable_search(self, text):

@@ -36,18 +36,34 @@ _COOKED_WIKI = {
     # Exact-dish Commons photos (Tina: sorbet=cookies, soup=salad/egg,
     # yogurt=pizza, dosa=idli). Special:FilePath serves a thumbnail.
     "sorbet": "https://commons.wikimedia.org/wiki/Special:FilePath/"
-              "Dessert%20Mango%20Sorbet%20%26%20Chocolate%20Musse%20"
-              "Timbal%20(8695093975).jpg?width=800",
+              "Mango%20sticky%20rice%20with%20mango%20pudding%20and%20"
+              "mango%20ice%20cream.jpg?width=800",
     "yogurt": "https://commons.wikimedia.org/wiki/Special:FilePath/"
-              "Yogurt%2C%20fruit%2C%20granola%20bowl%20"
-              "(34999358091).jpg?width=800",
+              "Greek%20yoghurt%20with%20honey.jpg?width=800",
     "mousse": "https://commons.wikimedia.org/wiki/Special:FilePath/"
               "Chocolate%20mousse.jpg?width=800",
     "tomato_soup": "https://commons.wikimedia.org/wiki/Special:FilePath/"
                    "Tomato%20soup%20(12840946455).jpg?width=800",
     "veg_soup": "https://commons.wikimedia.org/wiki/Special:FilePath/"
-                "Vegetable%20soup%20and%20bread%20at%20the%20"
-                "office.jpg?width=800",
+                "Wintermelonsoup.jpg?width=800",
+    "corn_soup": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+                 "Vegan%20Garden%20Corn%20Chowder%20with%20Chives%20"
+                 "(14293935184).jpg?width=800",
+    "khichdi": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+               "Khichadi%20dish.jpg?width=800",
+    "millet_khichdi": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+                      "Kodo%20millet%20khichdi.jpg?width=800",
+    "upma": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+            "Bowl%20of%20delicious%20upma%20(6005013773).jpg?width=800",
+    "idli": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+            "Idli%20with%20sambar.jpg?width=800",
+    "quinoa_salad": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+                    "Quinoa%20Salad%20(5045982815).jpg?width=800",
+    "paneer_salad": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+                    "Indigo%20Delhi%20to%20Dibrugarh%20flight%20diabetic%20"
+                    "meal%20-%20Paneer%20tikka%20and%20salad.jpg?width=800",
+    "sprouts_salad": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+                     "Sprouts%20salad.jpg?width=800",
     "bean_soup": "https://commons.wikimedia.org/wiki/Special:FilePath/"
                  "Veg-bean%20soup.jpg?width=800",
     "lentil_soup": "https://commons.wikimedia.org/wiki/Special:FilePath/"
@@ -63,9 +79,8 @@ _CATEGORY_PHOTOS = {
     "biryani": ["1563379091339-03b21ab4a4f8", "1596560548464-f010549b84d7",
                 "1589302168068-964664d93dc0", "1603133872878-684f208fb84b"],
     "dosa": [_COOKED_WIKI["dosa1"], _COOKED_WIKI["dosa2"]],
-    "south_indian": ["1630383249896-424e482df921",
-                     "1589301760014-d929f3979dbc",
-                     "1567188040759-fb8a883dc6d8", _COOKED_WIKI["dosa1"]],
+    "south_indian": [_COOKED_WIKI["idli"], _COOKED_WIKI["upma"],
+                     _COOKED_WIKI["dosa1"], _COOKED_WIKI["dosa2"]],
     "pizza": ["1513104890138-7c749659a591", "1574071318508-1cdbab80d002",
               "1565299624946-b28f40a0ae38", "1593560708920-61dd98c46a4e"],
     "burger": ["1568901346375-23c9450c58cd", "1553979459-d2229ba7433b",
@@ -81,7 +96,7 @@ _CATEGORY_PHOTOS = {
     # Prepared bowls only - no raw-ingredient flat-lays.
     "healthy_cooked": ["1512621776951-a57141f2eefd",
                        "1546069901-ba9599a7e63c",
-                       "1547592166-23ac45744acd"],
+                       _COOKED_WIKI["quinoa_salad"]],
     "grilled": ["1546833999-b9f581a1996d", "1546069901-ba9599a7e63c",
                 "1512621776951-a57141f2eefd"],
     "soup": [_COOKED_WIKI["tomato_soup"], _COOKED_WIKI["veg_soup"],
@@ -117,7 +132,7 @@ _CATEGORY_PHOTOS = {
     "juice": ["1577805947697-89e18249d767", "1579954115545-a95591f28bfc",
               "1551024506-0bccd828d307"],
     "salad": ["1512621776951-a57141f2eefd", "1546069901-ba9599a7e63c",
-              "1547592166-23ac45744acd"],
+              _COOKED_WIKI["quinoa_salad"], _COOKED_WIKI["sprouts_salad"]],
     "breakfast": ["1567188040759-fb8a883dc6d8", "1630383249896-424e482df921",
                   "1528735602780-2552fd46c7af", "1589301760014-d929f3979dbc"],
     "continental": ["1621996346565-e3dbc646d9a9", "1513104890138-7c749659a591",
@@ -134,8 +149,8 @@ _KEYWORD_CATEGORY = [
     ("prawn", "seafood_prawn"), ("fish", "seafood_fish"),
     ("seafood", "seafood_prawn"),
     ("grilled chicken", "grilled"), ("kathi roll", "wrap"),
-    ("paneer tikka salad", "salad"), ("khichdi", "soup"),
-    ("quinoa", "salad"), ("millet", "soup"),
+    ("paneer tikka salad", "salad"), ("khichdi", "rice"),
+    ("quinoa", "salad"), ("millet", "rice"),
     ("sprouts", "salad"), ("salad", "salad"),
     ("dosa", "dosa"), ("idli", "south_indian"),
     ("uttapam", "south_indian"), ("upma", "south_indian"),
@@ -200,11 +215,15 @@ def dish_image_url(dish, cuisine=None):
     category = str(dish.get("category") or "").strip().lower()
     name_lower = str(dish.get("name") or "").lower()
     exact = (
+        ("millet khichdi", "millet_khichdi"), ("khichdi", "khichdi"),
+        ("paneer tikka salad", "paneer_salad"),
+        ("quinoa", "quinoa_salad"), ("sprouts", "sprouts_salad"),
+        ("upma", "upma"), ("idli", "idli"),
         ("sorbet", "sorbet"), ("baked yogurt", "yogurt"),
         ("chocolate mousse", "mousse"),
         ("tomato basil soup", "tomato_soup"),
         ("clear vegetable soup", "veg_soup"),
-        ("sweet corn soup", "lentil_soup"),
+        ("sweet corn soup", "corn_soup"),
         ("egg drop soup", "bean_soup"),
         ("chicken clear soup", "chicken_soup"),
     )
