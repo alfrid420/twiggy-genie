@@ -137,7 +137,7 @@ class LlmGenieTest(unittest.TestCase):
              "budget": 250})
         store, genie = make_genie(fake)
         genie.handle("u", "biryani please")
-        genie.handle("u", "anything cheaper?")
+        genie.handle("u", "make it less pricey please")
         second_call_text = json.dumps(fake.calls[1])
         self.assertIn("biryani please", second_call_text)
 

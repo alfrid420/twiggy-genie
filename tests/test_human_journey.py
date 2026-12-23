@@ -417,3 +417,45 @@ class EchoLoopTests(unittest.TestCase):
         self.assertGreater(len({d["price"] for d in r["dishes"]}),1)
         self.assertIn("calc(260px + env(safe-area-inset-bottom))",self.html)
         self.assertIn("genieSparkle",self.html)
+
+class CheaperSpicyContextLeakTests(unittest.TestCase):
+    """Tina live 0ccd8d0: cheaper-only, then spicy, both 0 cards with
+    'No safe chicken biryani in None' (LLM remembered dish, no city)."""
+    def _no_city(self, llm=None):
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"], budget=1000)
+        return store, Genie(store, llm_client=llm)
+
+    def test_bare_cheaper_then_spicy_no_leak_no_none(self):
+        leak = lambda m: {"action": "search",
+                          "dish_term": "chicken biryani", "city": "None",
+                          "reply": "Sure!"}
+        for llm in (leak, None):
+            store, g = self._no_city(llm)
+            r = g.handle("u", "cheaper")
+            self.assertTrue(r["dishes"], r["reply"])
+            self.assertNotIn("None", r["reply"])
+            self.assertTrue(all("chicken" not in d["name"].lower()
+                                and d["veg_type"] == "veg"
+                                for d in r["dishes"]))
+            r = g.handle("u", "spicy")
+            self.assertTrue(r["dishes"], r["reply"])
+            self.assertNotIn("None", r["reply"])
+            self.assertTrue(all(d["spice_level"] >= 3
+                                and "chicken" not in d["name"].lower()
+                                for d in r["dishes"]))
+
+    def test_cheaper_spicy_after_chicken_biryani_veg_block(self):
+        leak = lambda m: {"action": "search",
+                          "dish_term": "chicken biryani"}
+        store, g = self._no_city(leak)
+        g.handle("u", "chicken biryani")
+        for words in ("cheaper", "spicy", "anything cheaper?"):
+            r = g.handle("u", words)
+            self.assertNotIn("None", r["reply"], words)
+            self.assertNotIn("No safe chicken biryani", r["reply"], words)
+            self.assertTrue(all("chicken" not in d["name"].lower()
+                                for d in r["dishes"]), words)
+        # absent reply itself never prints a missing city
+        store, g = self._no_city()
+        self.assertNotIn("None", g._absent_reply("noodles", None)["reply"])

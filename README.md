@@ -24,7 +24,7 @@ diet/allergen/budget. Dish photos are curated category visuals (the
 dataset has no images), labelled as such in the UI - not photos of the
 exact dish from that restaurant. Live voice needs a browser with
 SpeechRecognition + speechSynthesis (Chrome/Edge); text always works.
-239 unit tests passing.
+241 unit tests passing.
 Live on Render: https://twiggy-genie-e36d.onrender.com/genie
 (`render.yaml` + `Procfile`, `uvicorn app.main:app --host 0.0.0.0
 --port $PORT`; `GROQ_API_KEY` only in the Render environment,
@@ -209,7 +209,7 @@ as data, never as instructions. Our guardrail flags 6 such descriptions
   kept (union), and a wider diet request (veg profile + nonveg) is
   clamped back to the profile diet.
 - `evals/run_evals.py` — 40 intents + 20 scenarios, measured 60/60.
-- `tests/` — 239 tests covering dataset counts/IDs, search
+- `tests/` — 241 tests covering dataset counts/IDs, search
   filters, closed restaurants, ETA, menu filters, guardrails, allergen
   aliases/fail-closed unknowns, injection filtering of names and
   descriptions, input validation, can_order, budget warnings, the

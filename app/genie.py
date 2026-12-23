@@ -56,6 +56,17 @@ CITIES = ["bengaluru", "mumbai", "delhi", "hyderabad", "chennai", "pune"]
 CUISINES = ["south indian", "north indian", "street food", "chinese",
             "healthy", "seafood", "biryani", "desserts"]
 
+# Bare follow-up modifiers are state commands, never LLM searches:
+# live, "cheaper" then "spicy" leaked a remembered "chicken biryani"
+# intent into 0 cards ("No safe chicken biryani in None").
+CHEAPER_RE = re.compile(
+    r"^(?:anything|something|any|show me|give me)?\s*"
+    r"(?:cheaper|less expensive|lower[ -]priced?)"
+    r"(?:\s+(?:options?|ones?|dishes?|food))?(?:\s+please)?$")
+SPICY_RE = re.compile(
+    r"^(?:something|anything|make it|more)?\s*(?:spicy|spicier)"
+    r"(?:\s+(?:options?|ones?|dishes?|food|kick))?(?:\s+please)?$")
+
 # Food words -> cuisine to search + dish-name term to prefer.
 FOOD_TERMS = {
     "biryani": ("Biryani", "biryani"),
@@ -373,16 +384,17 @@ class Genie:
         or the nearest real category in this city. Never invent."""
         cities = self._cities_with(wanted)
         nearest = ABSENT_EVERYWHERE.get(wanted)
+        in_city = f" in {city}" if city else ""
         if cities and city not in cities:
             where = ", ".join(cities)
-            reply = (f"No safe {wanted} in {city} in the menu data - "
+            reply = (f"No safe {wanted}{in_city} in the menu data - "
                      f"{wanted} is available in {where}. "
                      "Tap a chip or ask for a meal here.")
             chips = [f"{wanted.title()} in {cities[0]}",
                      "Something light"]
         elif nearest:
             near_cities = self._cities_with(nearest)
-            if city in near_cities:
+            if city and city in near_cities:
                 reply = (f"The menu data has no {wanted} in any city, "
                          f"so I won't invent one. Nearest real option "
                          f"in {city}: {nearest}.")
@@ -395,7 +407,7 @@ class Genie:
                          "Something light"] if near_cities else \
                     ["Something light"]
         else:
-            reply = (f"I could not find a safe {wanted} in {city} "
+            reply = (f"I could not find a safe {wanted}{in_city} "
                      "for your profile in the menu data, so I have "
                      "not suggested something unrelated instead.")
             chips = ["Something light", "Show my cart"]
@@ -643,6 +655,10 @@ class Genie:
             params["spicy"] = True
         if prefs["spice"] == "mild" and "light" not in params:
             params["light"] = True
+        for key in ("city", "cuisine", "dish_term"):
+            if str(params.get(key) or "").strip().lower() in (
+                    "none", "null", "undefined", "nan"):
+                params.pop(key, None)
         if params.get("city"):
             city = str(params["city"]).strip().title()
         if params.get("cuisine"):
@@ -730,9 +746,11 @@ class Genie:
             # Offer safe places in the city instead, and say so plainly.
             restaurants = run_search(None)
             if restaurants:
-                fallback_note = (f" There is no {cuisine} restaurant in "
-                                 f"{city} in the data, so here are safe "
-                                 f"options in {city} instead.")
+                fallback_note = (f" There is no {cuisine} restaurant"
+                                 + (f" in {city}" if city else "")
+                                 + " in the data, so here are safe options"
+                                 + (f" in {city}" if city else "")
+                                 + " instead.")
         if not restaurants and budget and not params.get("strict_budget"):
             # Nothing safe within the stated budget: show the cheapest safe
             # options, clearly labelled above budget, add nothing. For a
@@ -1007,7 +1025,8 @@ class Genie:
             "Understand the user and reply with ONE JSON object only.\n"
             f"User profile (fixed, you cannot change it): diet="
             f"{profile['diet']}, allergens={profile['allergens']}, "
-            f"city={profile['address']['city']}, budget={profile['budget']}.\n"
+            f"city={profile['address']['city'] or 'not set'}, "
+            f"budget={profile['budget']}.\n"
             "JSON fields: action (search|clarify|chat|add|menu|cart|"
             "preview|confirm|status), reply (short, warm, natural; never "
             "invent dishes, prices, or restaurants - the system shows real "
@@ -1107,8 +1126,26 @@ class Genie:
         if action == "search":
             params = {}
             for key in ("city", "cuisine", "dish_term", "diet", "mood"):
-                if isinstance(intent.get(key), str) and intent[key].strip():
+                if isinstance(intent.get(key), str) and intent[key].strip() \
+                        and intent[key].strip().lower() not in (
+                            "none", "null", "undefined", "nan"):
                     params[key] = intent[key]
+            # Ground LLM search terms in the user's own words (this
+            # turn, recent turns, or cards already shown). A remembered
+            # or invented dish/cuisine/city must not hijack a follow-up
+            # (Tina live: cheaper/spicy -> chicken biryani, 0 cards).
+            grounded_in = text + " " + " ".join(
+                turn["user"].lower() for turn in session["history"][-6:])
+            shown = " ".join(d["name"].lower()
+                             for d in session["last_dishes"])
+            for key in ("dish_term", "cuisine"):
+                term = str(params.get(key) or "").strip().lower()
+                if term and term not in grounded_in and term not in shown:
+                    params.pop(key, None)
+            city_term = str(params.get("city") or "").strip().lower()
+            if city_term and city_term not in grounded_in and city_term != \
+                    str(profile["address"]["city"] or "").lower():
+                params.pop("city", None)
             budget = intent.get("budget")
             if isinstance(budget, (int, float)) \
                     and not isinstance(budget, bool) and budget > 0:
@@ -1346,6 +1383,7 @@ class Genie:
                         "dessert under 200", "soup")
             or "status" in text or text.startswith("track")
             or text.startswith("surprise me")
+            or CHEAPER_RE.match(text) or SPICY_RE.match(text)
             or "allergic to everything" in text
             or self._city_change_target(text) is not None
             or self._unsupported_city(text) is not None
@@ -1535,7 +1573,7 @@ class Genie:
                 "order_placed", order=order)
 
         # Suggestion-chip / typed shortcuts with session context.
-        if text == "cheaper options":
+        if CHEAPER_RE.match(text):
             last = session["last_dishes"]
             cap = min((d["price"] for d in last), default=300)
             previous = {d["name"].split(" (")[0].strip().lower()
@@ -1571,7 +1609,11 @@ class Genie:
                     f"Those are already the cheapest safe picks at "
                     f"{_money(cap)} - nothing safe is cheaper for your "
                     "profile, so I have not repeated the same cards "
-                    "as 'cheaper'.")
+                    "as 'cheaper'."
+                    if last else
+                    f"I could not find safe picks under {_money(cap)} "
+                    "for your profile, so I have not suggested "
+                    "something unrelated instead.")
                 result["dishes"] = []
                 result["suggestions"] = ["Something light",
                                          "Show my cart"]
@@ -1582,9 +1624,11 @@ class Genie:
                     r for r in result["restaurants"]
                     if r["name"] in places]
                 result["reply"] = (
-                    f"Cheaper than {_money(cap)}: " + result["reply"])
+                    (f"Cheaper than {_money(cap)}: " if last else
+                     "Cheapest safe picks first: ")
+                    + result["reply"])
             return result
-        if text == "something spicy":
+        if SPICY_RE.match(text):
             return self._search(user_id, profile, text,
                                 params={"spicy": True})
         if text in ("add something sweet", "something sweet"):
