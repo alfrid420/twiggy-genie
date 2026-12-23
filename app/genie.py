@@ -229,7 +229,17 @@ def _normalise_text(message):
     "don't like" still parses."""
     text = str(message or "").strip().lower()
     text = re.sub(r"[.!?,;:]+", " ", text)
-    return " ".join(text.split())
+    text = " ".join(text.split())
+    # Voice mishearings of dish names (Monu screenshot: "Italy
+    # sambal" meant idli sambar) map to the real dish words.
+    for heard, meant in (("italy sambal", "idli sambar"),
+                         ("idly sambar", "idli sambar"),
+                         ("italy", "idli"), ("sambal", "sambar"),
+                         ("buryani", "biryani"), ("biriyani", "biryani"),
+                         ("dossa", "dosa"), ("upama", "upma"),
+                         ("kichdi", "khichdi"), ("paneer butter masalaa", "paneer butter masala")):
+        text = re.sub(r"\b" + heard + r"\b", meant, text)
+    return text
 
 
 def _is_cart_intent(text):
@@ -847,13 +857,23 @@ class Genie:
                 # away from first place (Tina: Mysore dosa last).
                 shift = rotation % len(rest)
                 rest = rest[shift:] + rest[:shift]
-            picks = (protected + rest)[:5]
-            if params.get("sick") and picks and not any(
-                    "khichdi" in d["name"].lower() for d in picks):
-                khichdi = next((d for d in unique
-                                if "khichdi" in d["name"].lower()), None)
-                if khichdi:
-                    picks = picks[:4] + [khichdi]
+            ordered = protected + rest
+            picks, seen_prices = [], set()
+            for dish in ordered:  # varied prices first, no Rs272 wall
+                if dish["price"] in seen_prices and len(picks) < 5:
+                    continue
+                seen_prices.add(dish["price"]); picks.append(dish)
+                if len(picks) == 5:
+                    break
+            if len(picks) < 5:
+                picks += [d for d in ordered if d not in picks][:5-len(picks)]
+            if params.get("sick") and picks and all(
+                    "soup" in d["name"].lower() for d in picks):
+                gentle = next((d for d in unique if any(
+                    t in d["name"].lower()
+                    for t in ("khichdi", "idli", "upma"))), None)
+                if gentle:
+                    picks = picks[:4] + [gentle]
             return picks
 
         dishes = collect(use_term=True)
@@ -1026,7 +1046,8 @@ class Genie:
         # Garbled glued tokens ("you6") from the model never reach
         # the user: any sentence with a digit is dropped wholesale.
         kept = [x for x in sentences
-                if not re.search(r"(rs\.?|₹|rupees?|\d)", x, re.I)
+                if x.isascii()
+                and not re.search(r"(rs\.?|rupees?|\d)", x, re.I)
                 and not re.search(r"[A-Za-z]\d|\d[A-Za-z]", x)]
         return " ".join(kept).strip()[:600]
 
@@ -1521,9 +1542,18 @@ class Genie:
                         for d in last}
             was_dessert = bool(last) and all(
                 d.get("category") == "dessert" for d in last)
-            result = self._search(
-                user_id, profile, text,
-                params={"budget": int(cap) - 1, "strict_budget": True})
+            names = " ".join(d["name"].lower() for d in last)
+            ctx_params = {"budget": int(cap) - 1, "strict_budget": True}
+            ctx_text = text
+            if was_dessert:
+                ctx_params["cuisine"] = "Desserts"; ctx_text = "dessert"
+            elif last and all("soup" in d["name"].lower() for d in last):
+                ctx_text = "soup"
+            elif last and all(d["spice_level"] <= 2 for d in last) and any(
+                    t in names for t in ("salad","khichdi","idli","upma","sprouts","soup")):
+                ctx_params["light"] = True; ctx_text = "something light"
+            result = self._search(user_id, profile, ctx_text,
+                                  params=ctx_params)
             result["dishes"] = sorted(
                 (d for d in result["dishes"]
                  if d["price"] < cap
@@ -1721,7 +1751,7 @@ class Genie:
                     "closed_restaurant", menu=menu, dishes=dishes)
             if dishes:
                 reply = (f"Menu at {restaurant['name']} - "
-                         f"{len(dishes)} safe dishes below, filtered "
+                         f"{len(dishes)} safe dish" + ("es" if len(dishes)!=1 else "") + " below, filtered "
                          "for your profile. Tap Add on any dish.")
             else:
                 reply = (f"Menu at {restaurant['name']} has no dishes "

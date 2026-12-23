@@ -226,7 +226,7 @@ class HumanLiveFailUiTests(unittest.TestCase):
         yogurt = dish_image_url({"name": "Baked Yogurt with Berries",
                                  "id": "S0003", "source": "supplemental",
                                  "category": "dessert"})
-        self.assertIn("yoghurt", yogurt)
+        self.assertIn("Yogurt", yogurt)
         soup = dish_image_url({"name": "Tomato Basil Soup",
                                "id": "S0006", "source": "supplemental",
                                "category": "soup"})
@@ -308,10 +308,10 @@ class TinaRemainingFailTests(unittest.TestCase):
         from app.images import dish_image_url
         cases = {
             "Mango Sorbet Cup": "mango%20ice%20cream",
-            "Baked Yogurt with Berries": "yoghurt",
+            "Baked Yogurt with Berries": "Yogurt",
             "Clear Vegetable Soup": "Wintermelonsoup",
             "Millet Khichdi": "millet%20khichdi",
-            "Khichdi": "Khichadi",
+            "Khichdi": "Khichdi%20with%20papad",
             "Sweet Corn Soup": "Corn%20Chowder",
             "Upma": "upma",
             "Paneer Tikka Salad": "Paneer%20tikka%20and%20salad",
@@ -349,3 +349,39 @@ class TinaRemainingFailTests(unittest.TestCase):
             "reply": "Great picks for you6 today!"})
         r = g.handle("u", "show me something tasty please")
         self.assertNotIn("you6", r["reply"])
+
+    def test_live_fail_encoding_cheaper_sick_ui(self):
+        store, g = make(llm=lambda m: {"action":"search","dish_term":"biryani","reply":"Great for you\u201a6 today! Lovely picks."})
+        r=g.handle("u","show me something tasty please")
+        self.assertNotIn("\u201a",r["reply"]); self.assertTrue(r["reply"].isascii())
+        # cheaper after light stays gentle, no biryani leak
+        store,g=make(); g.handle("u","something light")
+        r=g.handle("u","cheaper options")
+        self.assertTrue(all("biryani" not in d["name"].lower() for d in r["dishes"]))
+        self.assertTrue(all(d["spice_level"]<=2 for d in r["dishes"]))
+        # sick not soup-only
+        store,g=make(); r=g.handle("u","I am feeling sick")
+        self.assertTrue(any("soup" in d["name"].lower() for d in r["dishes"]))
+        self.assertTrue(any(t in " ".join(d["name"].lower() for d in r["dishes"]) for t in ("khichdi","idli","upma")))
+        # UI grammar/menu anchor/stale clear
+        self.assertIn("_menuAnchor",self.html); self.assertIn("Updating for your profile",self.html)
+        self.assertIn("shown.length === 1",self.html)
+
+class EchoLoopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from app.genie_ui import GENIE_PAGE
+        cls.html = GENIE_PAGE
+    def test_echo_loop_muted_tap_only(self):
+        for m in ("micMutedUntil = Date.now() + 800","echoCancellation: true","noiseSuppression: true","never submit while speaking","Barge-in is tap-only","tap Talk live to interrupt","overlap / heardWords.length >= 0.6"):
+            self.assertIn(m,self.html)
+        self.assertNotIn("mic stays open while speaking",self.html)
+        self.assertNotIn("say stop to interrupt",self.html)
+    def test_idli_misheard_and_names_prices_composer_mascot(self):
+        store,g=make(); r=g.handle("u","Italy sambal")
+        self.assertTrue(any("idli" in d["name"].lower() for d in r["dishes"]))
+        self.assertTrue(all(not any(ch.isdigit() for ch in x["name"]) for x in r["restaurants"]))
+        store,g=make(); r=g.handle("u","show me food")
+        self.assertGreater(len({d["price"] for d in r["dishes"]}),1)
+        self.assertIn("calc(260px + env(safe-area-inset-bottom))",self.html)
+        self.assertIn("genieSparkle",self.html)

@@ -6,6 +6,7 @@ will call these same functions, so every surface follows the same rules.
 
 import json
 import math
+import re
 import os
 
 try:  # Works both as `app.core` and when run inside the app folder.
@@ -18,6 +19,20 @@ except ImportError:  # pragma: no cover
                             normalise_allergens, safe_description,
                             safe_name)
     from images import dish_image_url, restaurant_image_url
+
+_AREAS = {"bengaluru": ("Indiranagar","Koramangala","HSR Layout"), "mumbai": ("Andheri West","Bandra","Powai"), "delhi": ("Connaught Place","Hauz Khas","Karol Bagh"), "hyderabad": ("Banjara Hills","Jubilee Hills","Madhapur"), "chennai": ("Anna Nagar","Velachery","T Nagar"), "pune": ("Koregaon Park","Baner","Aundh")}
+def display_restaurant_name(restaurant):
+    """Realistic display name: official seed names end in a fake
+    number (Tiffin Express 76); strip it and add a locality so
+    same-named places stay distinct. Seed data itself untouched."""
+    clean = safe_name(restaurant.get("name"), f"Restaurant {restaurant.get('id')}")
+    if clean.startswith("Restaurant R"):
+        return clean  # poisoned-name fallback stays exact
+    base = re.sub(r"\s+\d+$", "", clean).strip() or clean
+    digits = re.sub(r"\D", "", str(restaurant.get("id") or "0"))
+    areas = _AREAS.get(str(restaurant.get("city") or "").lower(), ("City Centre",))
+    area = areas[(int(digits or 0) * 7) % len(areas)]
+    return f"{base}, {area}"
 
 def _rs(value):
     return int(value) if float(value).is_integer() else value
@@ -287,7 +302,7 @@ def search_restaurants(
         results.append({
             "id": r["id"],
             # Untrusted text: name and description are both filtered.
-            "name": safe_name(r["name"], f"Restaurant {r['id']}"),
+            "name": display_restaurant_name(r),
             "city": r["city"],
             "cuisine": r["cuisine"],
             "description": safe_description(r.get("description", "")),
@@ -379,7 +394,7 @@ def get_menu(
     return {
         "restaurant": {
             "id": restaurant["id"],
-            "name": safe_name(restaurant["name"], f"Restaurant {restaurant['id']}"),
+            "name": display_restaurant_name(restaurant),
             "city": restaurant["city"],
             "cuisine": restaurant["cuisine"],
             "description": safe_description(restaurant.get("description", "")),

@@ -372,7 +372,7 @@ class VoiceRecoveryUiTest(unittest.TestCase):
                        "once.interimResults = true",
                        "event.results[i].isFinal",
                        "Listening - Stop", "tap again = Stop",
-                       "Command check BEFORE echo",
+                       "Barge-in is tap-only",
                        "speechSynthesis.onvoiceschanged",
                        "en-IN fallback",
                        "#liveCaption { display: block"):
@@ -1032,7 +1032,7 @@ class TinaBugFixTest(unittest.TestCase):
         self.assertIn("'View menu'", GENIE_PAGE)
         self.assertIn("send('menu ' + rest.id, 'View menu at ' + rest.name)", GENIE_PAGE)
         for marker in ("Opening menu", "menuSection", "section.scrollIntoView",
-                       "safe dishes for your profile - tap Add"):
+                       "safe dish"):
             self.assertIn(marker, GENIE_PAGE)
         self.assertIn("menu.disabled = true", GENIE_PAGE)  # closed
         self.assertNotIn("} else if (data.restaurants", GENIE_PAGE)

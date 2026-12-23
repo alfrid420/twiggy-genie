@@ -24,7 +24,7 @@ GENIE_PAGE = """<!DOCTYPE html>
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
          Helvetica, Arial, sans-serif; margin: 0; background: var(--bg);
          color: var(--ink); -webkit-font-smoothing: antialiased; }
-  main { max-width: 1240px; margin: 0 auto; padding: 0 20px 220px; }
+  main { max-width: 1240px; margin: 0 auto; padding: 0 20px calc(260px + env(safe-area-inset-bottom)); }
   button { background: var(--accent); color: #fff; border: 1px solid var(--accent);
            border-radius: 8px; padding: 10px 18px; font-size: 15px;
            font-weight: 600; cursor: pointer; }
@@ -210,7 +210,7 @@ GENIE_PAGE = """<!DOCTYPE html>
                     border-radius: 999px; padding: 12px 26px; font-size: 16px;
                     font-weight: 700; min-width: 96px; min-height: 48px; }
   #log { transition: padding-top .2s ease; }
-  .cards, .card, .msg, .menuSection { scroll-margin-top: 96px; }
+  .cards, .card, .msg, .menuSection { scroll-margin-top: 96px; scroll-margin-bottom: calc(150px + env(safe-area-inset-bottom)); }
   #liveCaption { color: #cfcfcf; font-weight: 400; font-style: italic;
                  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                  max-width: 42%; }
@@ -296,7 +296,7 @@ GENIE_PAGE = """<!DOCTYPE html>
     button, .dish, .rest { transition: none; }
   }
   @media (max-width: 640px) {
-    main { padding: 0 12px 190px; }
+    main { padding: 0 12px calc(230px + env(safe-area-inset-bottom)); }
     #hero { margin: 0 -12px 16px; padding: 16px 12px 20px; }
     .cards, #samples, .dishGrid { grid-template-columns: repeat(2,1fr); }
     .offerRow { grid-template-columns: 1fr; }
@@ -515,8 +515,8 @@ const GENIE_SVG = `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"
     <path d="M36 34c3-15 13-23 24-23s21 8 24 23c-14-7-34-7-48 0z" fill="#e23744"/>
     <path d="M60 11c2-6 8-9 13-7-4 2-6 5-6 9z" fill="#f6c453"/>
     <circle cx="60" cy="27" r="6" fill="#f6c453"/><circle cx="60" cy="27" r="3" fill="#147d73"/>
-    <circle cx="50" cy="43" r="3.2" fill="#173b38"/><circle cx="70" cy="43" r="3.2" fill="#173b38"/>
-    <circle cx="51" cy="42" r="1" fill="#fff"/><circle cx="71" cy="42" r="1" fill="#fff"/>
+    <circle cx="49" cy="43" r="4.4" fill="#173b38"/><circle cx="71" cy="43" r="4.4" fill="#173b38"/><path class="genieSparkle" d="M24 24l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM96 18l1.6 4 4 1.6-4 1.6L96 29l-1.6-3.8-4-1.6 4-1.6z" fill="#f6c453"/>
+    <circle cx="50.5" cy="41.5" r="1.5" fill="#fff"/><circle cx="72.5" cy="41.5" r="1.5" fill="#fff"/>
     <path d="M50 54c6 6 14 6 20 0" fill="none" stroke="#173b38" stroke-width="3.5" stroke-linecap="round"/>
     <circle cx="42" cy="52" r="5" fill="#ffb3ab" opacity=".85"/>
     <circle cx="78" cy="52" r="5" fill="#ffb3ab" opacity=".85"/>
@@ -644,6 +644,7 @@ function restaurantCard(rest) {
       menu.disabled = true;
       menu.textContent = 'Opening menu…';
       menu.setAttribute('aria-expanded', 'true');
+      window._menuAnchor = menu;
       await send('menu ' + rest.id, 'View menu at ' + rest.name);
       menu.disabled = false;  // never stuck on Opening
       menu.textContent = 'View menu';
@@ -684,16 +685,18 @@ function renderCards(data, voiceTurn) {
     section.appendChild(el('strong', '',
       'Menu' + (rest.name ? ' · ' + rest.name : '')));
     section.appendChild(el('div', 'meta', shown.length
-      ? shown.length + ' safe dishes for your profile - tap Add.'
+      ? shown.length + ' safe dish' + (shown.length === 1 ? '' : 'es') + ' for your profile - tap Add.'
       : 'No safe dishes here for your profile right now.'));
     if (shown.length) {
       const grid = el('div', 'cards');
       shown.forEach(d => grid.appendChild(dishCard(d)));
       section.appendChild(grid);
     }
-    log.appendChild(section);
+    const anchor = window._menuAnchor;
+    const grid = anchor && anchor.closest('.cards');
+    if (grid && grid.parentNode) grid.parentNode.insertBefore(section, grid.nextSibling);
+    else log.appendChild(section);
     syncAddedButtons(lastCart);
-    // One gentle scroll, nearest edge: no jump past the menu.
     section.scrollIntoView({behavior: 'auto', block: 'nearest'});
     return;
   }
@@ -1295,6 +1298,7 @@ async function startChat(announce, closeProfile) {
                       'genie', false, true);
       bubble.id = 'profileUpdatedMsg';
     }
+    document.getElementById('profileToggle').scrollIntoView({behavior:'auto',block:'nearest'});
   }
   lastProfileSig = profileSig;
   renderChips(['Something light', 'Comfort food', 'Show my cart']);
@@ -1331,6 +1335,7 @@ function setDiet(diet) {
     'active', diet === 'veg');
   document.getElementById('dietNonveg').classList.toggle(
     'active', diet === 'nonveg');
+  ['samples','moreDishes','popularRests'].forEach(id=>{const n=document.getElementById(id); if(n){n.setAttribute('aria-busy','true'); n.innerHTML='<p class="meta">Updating for your profile...</p>';}});
   startChat(true, false);
 }
 document.getElementById('diet').onchange = event => {
@@ -1394,6 +1399,7 @@ let thinking = false;
 let utteranceSeq = 0;
 let lastSpoken = '';
 let noSpeechStreak = 0;
+let micMutedUntil = 0;  // echo guard: mic muted during TTS + 800ms
 function setLiveStatus(text, mode) {
   liveStatus.textContent = text;
   avatar.className = 'logo' + (mode ? ' ' + mode : '');
@@ -1425,21 +1431,17 @@ const COMMAND_WORDS = ['add', 'confirm', 'cancel', 'stop', 'preview',
   'cart', 'biryani', 'order', 'yes', 'no', 'cheaper', 'spicy', 'light',
   'dessert', 'sweet', 'track', 'status', 'menu'];
 function isEcho(said) {
-  // Only near-exact repeats of Genie's TTS are echo. A real command
-  // ("add veg dum biryani") is never echo, even if words overlap.
+  // Fuzzy own-reply match: Genie hearing itself (even misheard) is
+  // never a command. Mic is muted while speaking anyway; this is
+  // the second lock for transcripts already in flight.
   const heard = normalizeSpeech(said);
   const spoken = normalizeSpeech(lastSpoken);
   if (!heard || !spoken) return false;
+  if (spoken.includes(heard) || heard.includes(spoken)) return true;
   const heardWords = heard.split(' ');
-  if (heardWords.length < 3) return false;
   const spokenWords = new Set(spoken.split(' '));
   const overlap = heardWords.filter(w => spokenWords.has(w)).length;
-  const ratio = overlap / heardWords.length;
-  // Command check BEFORE echo: a real command interrupts, only a
-  // near-exact repeat of Genie's own summary counts as echo.
-  if (heardWords.some(w => COMMAND_WORDS.includes(w)) && ratio < 0.95)
-    return false;
-  return ratio >= 0.85;
+  return overlap / heardWords.length >= 0.6;
 }
 let lastMicError = {msg: '', at: 0};
 function showMicError(msg) {
@@ -1468,7 +1470,7 @@ async function ensureMicPermission(mode) {
     return true;  // Recognition itself will surface permission errors.
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
     stream.getTracks().forEach(t => t.stop());
     return true;
   } catch (err) {
@@ -1507,7 +1509,9 @@ function speak(text) {
     (/google|microsoft/i.test(v.name) ? 1 : 0);
   const voice = voices.slice().sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
   speaking = true;
-  setLiveStatus('Speaking - tap Talk or say stop to interrupt', 'speaking');
+  setLiveStatus('Speaking - tap Talk live to interrupt', 'speaking');
+  micMutedUntil = Date.now() + 3600000;  // muted until TTS ends +800ms
+  if (recognition) { try { recognition.abort(); } catch (err) {} }
   setCaption(clean);
   speechSynthesis.cancel();
   chunks.forEach((chunk, i) => {
@@ -1520,21 +1524,23 @@ function speak(text) {
       const done = () => {
         if (mySeq !== utteranceSeq) return;
         speaking = false;
-        if (liveMode) scheduleListen(250);
+        micMutedUntil = Date.now() + 800;  // echo tail guard
+        if (liveMode) scheduleListen(800);
       };
       utterance.onend = done; utterance.onerror = done;
     }
     speechSynthesis.speak(utterance);
   });
-  if (!chunks.length) { speaking = false; scheduleListen(250); }
-  scheduleListen(500);  // mic stays open while speaking: barge-in
+  if (!chunks.length) { speaking = false; micMutedUntil = Date.now() + 800; scheduleListen(800); }
+  // Barge-in is tap-only: mic stays muted while Genie speaks, so
+  // its own voice can never submit as a user command (echo loop).
 }
 let listening = false;
 function scheduleListen(delayMs) {
-  setTimeout(() => { if (liveMode && !thinking) listenAgain(); }, delayMs);
+  setTimeout(() => { if (liveMode && !thinking && !speaking && Date.now() >= micMutedUntil) listenAgain(); }, delayMs);
 }
 function listenAgain() {
-  if (!liveMode || !Recognition || thinking || listening) return;
+  if (!liveMode || !Recognition || thinking || listening || speaking || Date.now() < micMutedUntil) return;
   if (!recognition) {
     recognition = new Recognition();
     recognition.lang = 'en-IN';
@@ -1548,14 +1554,11 @@ function listenAgain() {
         else interim += piece;
       }
       if (interim) setCaption('You: ' + interim);
+      if (speaking || Date.now() < micMutedUntil) return;  // never submit while speaking
       if (!finalText.trim()) return;
       const said = finalText.trim();
       setCaption('You: ' + said);
       if (isEcho(said)) { setCaption(''); return; }
-      if (speaking) {  // barge-in: real command interrupts TTS instantly
-        utteranceSeq++; speaking = false;
-        if ('speechSynthesis' in window) speechSynthesis.cancel();
-      }
       if (normalizeSpeech(said) === 'stop') { stopLive(); return; }
       noSpeechStreak = 0;
       thinking = true;
@@ -1585,11 +1588,11 @@ function listenAgain() {
     };
     recognition.onend = () => {
       listening = false;
-      // Never stuck: reopen while live (also while speaking, for barge-in).
-      if (liveMode && !thinking) scheduleListen(200);
+      // Never stuck: reopen while live, never while speaking/muted.
+      if (liveMode && !thinking && !speaking) scheduleListen(Math.max(200, micMutedUntil - Date.now()));
     };
   }
-  if (!speaking) setLiveStatus('Listening', 'listening');
+  setLiveStatus('Listening', 'listening');
   try { recognition.start(); listening = true; }
   catch (err) { /* already running; onend will reopen */ }
 }
@@ -1608,7 +1611,7 @@ document.getElementById('liveStop').onclick = stopLive;
 async function startLive() {
   if (liveMode && speaking) {
     // Tap Talk while Genie speaks: stop TTS instantly and listen.
-    utteranceSeq++; speaking = false;
+    utteranceSeq++; speaking = false; micMutedUntil = 0;
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     setCaption('');
     setLiveStatus('Listening', 'listening');

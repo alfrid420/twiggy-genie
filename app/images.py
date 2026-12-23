@@ -39,7 +39,7 @@ _COOKED_WIKI = {
               "Mango%20sticky%20rice%20with%20mango%20pudding%20and%20"
               "mango%20ice%20cream.jpg?width=800",
     "yogurt": "https://commons.wikimedia.org/wiki/Special:FilePath/"
-              "Greek%20yoghurt%20with%20honey.jpg?width=800",
+              "Yogurt%2C%20fruit%2C%20granola%20bowl%20(34999358091).jpg?width=800",
     "mousse": "https://commons.wikimedia.org/wiki/Special:FilePath/"
               "Chocolate%20mousse.jpg?width=800",
     "tomato_soup": "https://commons.wikimedia.org/wiki/Special:FilePath/"
@@ -50,7 +50,7 @@ _COOKED_WIKI = {
                  "Vegan%20Garden%20Corn%20Chowder%20with%20Chives%20"
                  "(14293935184).jpg?width=800",
     "khichdi": "https://commons.wikimedia.org/wiki/Special:FilePath/"
-               "Khichadi%20dish.jpg?width=800",
+               "Khichdi%20with%20papad%20and%20pickle.jpg?width=800",
     "millet_khichdi": "https://commons.wikimedia.org/wiki/Special:FilePath/"
                       "Kodo%20millet%20khichdi.jpg?width=800",
     "upma": "https://commons.wikimedia.org/wiki/Special:FilePath/"

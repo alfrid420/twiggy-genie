@@ -36,7 +36,7 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 try:
-    from .core import CITY_CENTRES, estimate_eta_minutes, load_catalog_dishes, load_restaurants
+    from .core import CITY_CENTRES, estimate_eta_minutes, display_restaurant_name, load_catalog_dishes, load_restaurants
     from .guardrails import (
         KNOWN_ALLERGENS,
         budget_warning,
@@ -46,7 +46,7 @@ try:
         safe_name,
     )
 except ImportError:  # pragma: no cover
-    from core import CITY_CENTRES, estimate_eta_minutes, load_catalog_dishes, load_restaurants
+    from core import CITY_CENTRES, estimate_eta_minutes, display_restaurant_name, load_catalog_dishes, load_restaurants
     from guardrails import (
         KNOWN_ALLERGENS,
         budget_warning,
@@ -410,7 +410,7 @@ class TwiggyStore:
         return {
             "user_id": user_id,
             "restaurant_id": cart["restaurant_id"],
-            "restaurant_name": safe_name(restaurant["name"], f"Restaurant {restaurant['id']}")
+            "restaurant_name": display_restaurant_name(restaurant)
                                if restaurant else None,
             "can_order": bool(restaurant and restaurant.get("is_open")),
             "items": items,
