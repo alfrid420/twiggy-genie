@@ -76,8 +76,12 @@ _COOKED_WIKI = {
 
 # category -> cooked photo ids/URLs (all verified reachable)
 _CATEGORY_PHOTOS = {
+    # No 1603133872878 here: it reads as noodles/fried-rice, and
+    # Paneer Biryani cards showed it (Tina browser FAIL).
     "biryani": ["1563379091339-03b21ab4a4f8", "1596560548464-f010549b84d7",
-                "1589302168068-964664d93dc0", "1603133872878-684f208fb84b"],
+                "1589302168068-964664d93dc0", "1565557623262-b51c2513a641",
+                "1631452180519-c014fe946bc7", "1585937421612-70a008356fbe",
+                "1546833999-b9f581a1996d"],
     "dosa": [_COOKED_WIKI["dosa1"], _COOKED_WIKI["dosa2"]],
     "south_indian": [_COOKED_WIKI["idli"], _COOKED_WIKI["upma"],
                      _COOKED_WIKI["dosa1"], _COOKED_WIKI["dosa2"]],
@@ -108,8 +112,12 @@ _CATEGORY_PHOTOS = {
                 "1488477181946-6428a0291777"],
     "street": ["1601050690597-df0568f70950", "1567188040759-fb8a883dc6d8",
                "1528735602780-2552fd46c7af", "1585937421612-70a008356fbe"],
+    # No biryani photo (1563379091339) in curry/thali pools: Veg
+    # Thali cards showed biryani (Tina browser FAIL).
     "curry": ["1585937421612-70a008356fbe", "1631452180519-c014fe946bc7",
               "1565557623262-b51c2513a641", "1546833999-b9f581a1996d"],
+    "thali": ["1585937421612-70a008356fbe", "1631452180519-c014fe946bc7",
+              "1567188040759-fb8a883dc6d8", "1546833999-b9f581a1996d"],
     "paneer": [_COOKED_WIKI["paneer"], "1585937421612-70a008356fbe",
                "1631452180519-c014fe946bc7", "1565557623262-b51c2513a641"],
     "chicken_curry": ["1585937421612-70a008356fbe",
@@ -173,7 +181,7 @@ _KEYWORD_CATEGORY = [
     ("paneer", "paneer"), ("dal makhani", "curry"),
     ("chole", "curry"), ("butter chicken", "chicken_curry"),
     ("chettinad chicken", "chicken_curry"),
-    ("rogan josh", "curry"), ("thali", "curry"),
+    ("rogan josh", "curry"), ("thali", "thali"),
     ("aloo paratha", "bread"), ("paratha", "bread"),
     ("naan", "bread"), ("roti", "bread"),
     ("jeera rice", "rice"), ("lemon rice", "rice"),

@@ -708,8 +708,10 @@ function renderCards(data, voiceTurn) {
       section.appendChild(grid);
     }
     const anchor = window._menuAnchor;
-    const grid = anchor && anchor.closest('.cards');
+    const grid = anchor && anchor.closest('.cards, .dishGrid');
     if (grid && grid.parentNode) grid.parentNode.insertBefore(section, grid.nextSibling);
+    else if (anchor && anchor.closest('#browsePanel'))
+      document.getElementById('browsePanel').appendChild(section);
     else log.appendChild(section);
     syncAddedButtons(lastCart);
     section.scrollIntoView({behavior: 'auto', block: 'nearest'});
@@ -1092,6 +1094,41 @@ function expirePreviewCards() {
 let sending = false;
 let liveMode = false;
 const sendQueue = [];
+function syncProfileFromServer(profile) {
+  // Chat diet/city switch must update header, toggle, form and
+  // localStorage - otherwise header stays Vegetarian and a fresh
+  // tab resets the switch (Tina browser FAIL).
+  if (!profile) return;
+  const dietMap = {any: 'nonveg', nonveg: 'nonveg', egg: 'egg',
+                   veg: 'veg', jain: 'jain', vegan: 'vegan'};
+  const diet = dietMap[String(profile.diet || '').toLowerCase()];
+  if (diet) document.getElementById('diet').value = diet;
+  const city = profile.city ||
+    (profile.address && profile.address.city);
+  if (city) document.getElementById('city').value = city;
+  if (Array.isArray(profile.allergens))
+    document.getElementById('allergens').value =
+      profile.allergens.join(', ');
+  if (profile.budget)
+    document.getElementById('budget').value = profile.budget;
+  document.getElementById('dietVeg').classList.toggle(
+    'active', document.getElementById('diet').value === 'veg');
+  document.getElementById('dietNonveg').classList.toggle(
+    'active', document.getElementById('diet').value === 'nonveg');
+  const saved = currentProfile();
+  try { localStorage.setItem('twiggyProfile', JSON.stringify(saved)); }
+  catch (err) {}
+  const dietLabel = document.getElementById('diet')
+    .selectedOptions[0].textContent;
+  const allergyNote = saved.allergens.length
+    ? ' · no ' + saved.allergens.join(', no ') : '';
+  document.getElementById('profileToggle').textContent =
+    dietLabel + ' · ' + saved.city + allergyNote +
+    ' · Rs ' + saved.budget + ' - change';
+  lastProfileSig = JSON.stringify(saved);
+  renderMoodChips();
+  loadSamples();
+}
 async function send(message, displayText, voiceTurn) {
   if (!message.trim()) return null;
   // Chat is home: every ask lands in chat where reply/cards/preview/
@@ -1123,6 +1160,7 @@ async function send(message, displayText, voiceTurn) {
     });
     const data = await res.json();
     typing.remove();
+    if (data.profile) syncProfileFromServer(data.profile);
     addMsg(data.reply || friendlyDetail(data.detail), 'genie',
            !voiceTurn && data.action !== 'menu',
            data.action === 'menu');
@@ -1482,6 +1520,7 @@ function showMicError(msg) {
   const now = Date.now();
   if (msg === lastMicError.msg && now - lastMicError.at < 4000) return;
   lastMicError = {msg: msg, at: now};
+  showTab('chat');
   addMsg(msg, 'genie');
 }
 function micErrorMessage(error, mode) {
@@ -1642,6 +1681,7 @@ function stopLive() {
 }
 document.getElementById('liveStop').onclick = stopLive;
 async function startLive() {
+  showTab('chat');  // live bar/captions/errors render in chat
   if (liveMode && speaking) {
     // Tap Talk while Genie speaks: stop TTS instantly and listen.
     utteranceSeq++; speaking = false; micMutedUntil = 0;
@@ -1677,6 +1717,7 @@ if (Recognition) {
   const mic = document.getElementById('mic');
   mic.style.display = 'block';
   mic.onclick = async () => {
+    showTab('chat');  // caption/error feedback renders in chat
     if (liveMode) {  // one voice path at a time, no duplicates
       setLiveStatus('Live voice is on - tap Talk live to stop it first',
                     'listening');

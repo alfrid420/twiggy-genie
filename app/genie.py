@@ -56,16 +56,16 @@ CITIES = ["bengaluru", "mumbai", "delhi", "hyderabad", "chennai", "pune"]
 CUISINES = ["south indian", "north indian", "street food", "chinese",
             "healthy", "seafood", "biryani", "desserts"]
 
-# Bare follow-up modifiers are state commands, never LLM searches:
-# live, "cheaper" then "spicy" leaked a remembered "chicken biryani"
-# intent into 0 cards ("No safe chicken biryani in None").
+# Follow-up modifiers are state commands, never LLM searches: live,
+# "cheaper" then "spicy" leaked a remembered "chicken biryani" intent
+# into 0 cards ("No safe chicken biryani in None"), and phrasings
+# outside a narrow regex ("show cheaper", "make it cheaper") leaked
+# again after the chicken-biryani veg block. Any cheaper/spicy ask
+# that names no dish/cuisine of its own is a command on shown cards.
 CHEAPER_RE = re.compile(
-    r"^(?:anything|something|any|show me|give me)?\s*"
-    r"(?:cheaper|less expensive|lower[ -]priced?)"
-    r"(?:\s+(?:options?|ones?|dishes?|food))?(?:\s+please)?$")
-SPICY_RE = re.compile(
-    r"^(?:something|anything|make it|more)?\s*(?:spicy|spicier)"
-    r"(?:\s+(?:options?|ones?|dishes?|food|kick))?(?:\s+please)?$")
+    r"\b(?:cheaper|cheap|less expensive|lower[ -]priced?|"
+    r"more affordable|budget[ -]friendly)\b")
+SPICY_RE = re.compile(r"\b(?:spicy|spicier|more spice|spice kick)\b")
 
 # Food words -> cuisine to search + dish-name term to prefer.
 FOOD_TERMS = {
@@ -106,6 +106,40 @@ FOOD_TERMS = {
     "dinner": (None, None),
     "food": (None, None),
 }
+
+
+def _names_own_dish(text):
+    """True when this message itself names a dish/cuisine, so a
+    cheaper/spicy word modifies that dish, not the shown cards."""
+    terms = [t for t in FOOD_TERMS if t not in ("food", "lunch", "dinner")]
+    return any(re.search(r"\b" + re.escape(t) + r"\b", text)
+               for t in terms + CUISINES)
+
+
+def _has_own_specifiers(text):
+    """Budget/city/diet/add words make it a fresh search, not a
+    follow-up modifier on shown cards ("spicy veg food under 300 in
+    Hyderabad", "add something spicy")."""
+    return bool(
+        re.search(r"\b(?:add|order|under|below|within|rs|rupees?)\b"
+                  r"|\d", text)
+        or any(c in text for c in CITIES)
+        or re.search(r"\b(?:veg|non[ -]?veg|jain|vegan|eggetarian)\b",
+                     text))
+
+
+def _is_cheaper_command(text):
+    return (bool(CHEAPER_RE.search(text))
+            and not _names_own_dish(text)
+            and not _has_own_specifiers(text))
+
+
+def _is_spicy_command(text):
+    if re.search(r"\b(?:not|no|less|without)\s+(?:too\s+)?spicy\b", text):
+        return False
+    return (bool(SPICY_RE.search(text))
+            and not _names_own_dish(text)
+            and not _has_own_specifiers(text))
 
 # Words that mean the user WANTS an allergen (a conflict if it is in their
 # profile). Negated mentions ("no peanuts", "allergic to soy") are handled
@@ -653,7 +687,11 @@ class Genie:
         prefs = session["preferences"]
         if prefs["spice"] == "spicy" and "spicy" not in params:
             params["spicy"] = True
-        if prefs["spice"] == "mild" and "light" not in params:
+        # An explicit spicy ask wins over a remembered mild taste:
+        # light+spicy filters together match nothing (Tina browser:
+        # "only spicy" -> 0 safe after a light/mild journey).
+        if prefs["spice"] == "mild" and "light" not in params \
+                and not params.get("spicy"):
             params["light"] = True
         for key in ("city", "cuisine", "dish_term"):
             if str(params.get(key) or "").strip().lower() in (
@@ -790,7 +828,9 @@ class Genie:
                         continue
                     if params.get("spicy") and dish["spice_level"] < 3:
                         continue
-                    if (params.get("light") or prefs["spice"] == "mild"
+                    if not params.get("spicy") and (
+                            params.get("light")
+                            or prefs["spice"] == "mild"
                             or "light" in text) \
                             and dish["spice_level"] > 2:
                         continue
@@ -841,7 +881,11 @@ class Genie:
                         "lemon rice", "chaat")) else 1
                     return (exact, sick_rank, gentle, dish["price"],
                             -dish["rating"])
-                return (exact, sick_rank, dish["price"], -dish["rating"])
+                # Same price: milder variant first when spice was not
+                # asked for (one-off kick must not leak into later
+                # searches via variant choice).
+                return (exact, sick_rank, dish["price"],
+                        dish["spice_level"], -dish["rating"])
             found.sort(key=relevance)
             # No duplicate cards: one card per dish name (cheapest first).
             unique, seen_names, seen_photos = [], set(), set()
@@ -908,6 +952,23 @@ class Genie:
             return result
         if not dishes and not want_dessert:
             dishes = collect(use_term=False)
+        if not dishes and effective_budget and (
+                params.get("spicy") or params.get("light")
+                or params.get("sick")):
+            # Restaurants exist under budget but no dish passes the
+            # spicy/light filter there: show the cheapest matching
+            # safe dishes, labelled above budget, never 0 cards with
+            # a "safe picks" reply (Tina: only-spicy 0 safe).
+            wide_places = run_search(None, max_price=None, limit=80)
+            if wide_places:
+                restaurants = wide_places
+                effective_budget = None
+                fallback_note += (
+                    f" Nothing matching is under Rs {budget}"
+                    + (f" in {city}" if city else "")
+                    + "; the cheapest matching safe options below are "
+                      "above that budget and I have not added anything.")
+                dishes = collect(use_term=False)
         if want_dessert and not dishes:
             session["last_restaurants"] = []
             session["last_dishes"] = []
@@ -1130,12 +1191,13 @@ class Genie:
                         and intent[key].strip().lower() not in (
                             "none", "null", "undefined", "nan"):
                     params[key] = intent[key]
-            # Ground LLM search terms in the user's own words (this
-            # turn, recent turns, or cards already shown). A remembered
-            # or invented dish/cuisine/city must not hijack a follow-up
-            # (Tina live: cheaper/spicy -> chicken biryani, 0 cards).
-            grounded_in = text + " " + " ".join(
-                turn["user"].lower() for turn in session["history"][-6:])
+            # Ground LLM search terms in THIS message or cards already
+            # shown - never history. A dish the user named turns ago
+            # (chicken biryani, veg-blocked) is exactly what the model
+            # remembers and leaks into a cheaper/spicy follow-up,
+            # giving 0 cards (Tina live 5fd15b7). History grounding
+            # legitimised that leak, so it is gone.
+            grounded_in = text
             shown = " ".join(d["name"].lower()
                              for d in session["last_dishes"])
             for key in ("dish_term", "cuisine"):
@@ -1178,6 +1240,14 @@ class Genie:
                          for d in self.store.dishes.values()}
                 if intro and any(name in intro.lower()
                                  for name in known - shown):
+                    intro = ""
+                # A remembered non-veg dish in the intro ("Chicken
+                # biryani picks!") over veg cards is the same leak in
+                # words, even when no exact catalog name matches.
+                if intro and any(
+                        re.search(r"\b" + w + r"\b", intro.lower())
+                        and not any(w in name for name in shown)
+                        for w in NONVEG_WORDS):
                     intro = ""
                 # Cards carry the detail in the UI; keep the bubble short.
                 result["reply"] = intro or (
@@ -1383,7 +1453,7 @@ class Genie:
                         "dessert under 200", "soup")
             or "status" in text or text.startswith("track")
             or text.startswith("surprise me")
-            or CHEAPER_RE.match(text) or SPICY_RE.match(text)
+            or _is_cheaper_command(text) or _is_spicy_command(text)
             or "allergic to everything" in text
             or self._city_change_target(text) is not None
             or self._unsupported_city(text) is not None
@@ -1573,7 +1643,7 @@ class Genie:
                 "order_placed", order=order)
 
         # Suggestion-chip / typed shortcuts with session context.
-        if CHEAPER_RE.match(text):
+        if _is_cheaper_command(text):
             last = session["last_dishes"]
             cap = min((d["price"] for d in last), default=300)
             previous = {d["name"].split(" (")[0].strip().lower()
@@ -1583,23 +1653,51 @@ class Genie:
             names = " ".join(d["name"].lower() for d in last)
             ctx_params = {"budget": int(cap) - 1, "strict_budget": True}
             ctx_text = text
+            shared_term = None
             if was_dessert:
                 ctx_params["cuisine"] = "Desserts"; ctx_text = "dessert"
             elif last and all("soup" in d["name"].lower() for d in last):
                 ctx_text = "soup"
+            elif last and (shared := next(
+                    (t for t in ("biryani", "thali", "dosa", "idli",
+                                 "noodles", "pizza", "burger", "pasta",
+                                 "salad", "chaat", "paneer", "chicken")
+                     if all(t in d["name"].lower() for d in last)),
+                    None)):
+                # Cheaper modifies the shown cards: after biryani
+                # picks it must stay biryani-like, never drift to
+                # soup/idli just because they are cheapest overall.
+                ctx_text = shared_term = shared
             elif last and all(d["spice_level"] <= 2 for d in last) and any(
                     t in names for t in ("salad","khichdi","idli","upma","sprouts","soup")):
                 ctx_params["light"] = True; ctx_text = "something light"
-            result = self._search(user_id, profile, ctx_text,
-                                  params=ctx_params)
-            result["dishes"] = sorted(
-                (d for d in result["dishes"]
-                 if d["price"] < cap
-                 and d["name"].split(" (")[0].strip().lower()
-                 not in previous
-                 and (was_dessert
-                      or d.get("category") != "dessert")),
-                key=lambda d: d["price"])[:5]
+            def cheaper_search(search_text, search_params):
+                found = self._search(user_id, profile, search_text,
+                                     params=search_params)
+                found["dishes"] = sorted(
+                    (d for d in found["dishes"]
+                     if d["price"] < cap
+                     and d["name"].split(" (")[0].strip().lower()
+                     not in previous
+                     and (was_dessert
+                          or d.get("category") != "dessert")),
+                    key=lambda d: d["price"])[:5]
+                return found
+            result = cheaper_search(ctx_text, ctx_params)
+            drift_note = ""
+            if not result["dishes"] and shared_term:
+                # No cheaper dish in the shown category (cheapest open
+                # Hyderabad biryani is Rs228): cheapest safe picks are
+                # allowed only clearly labelled as a category change,
+                # never silent soup/idli drift (Tina browser FAIL).
+                result = cheaper_search(
+                    text, {"budget": int(cap) - 1,
+                           "strict_budget": True})
+                if result["dishes"]:
+                    drift_note = (
+                        f"No cheaper safe {shared_term} under "
+                        f"{_money(cap)} - cheapest safe picks "
+                        "instead: ")
             if not result["dishes"]:
                 # Honest none WITHOUT re-rendering the same cards
                 # (Tina: cheaper repeated the same 5 incl. Rs 270).
@@ -1624,11 +1722,11 @@ class Genie:
                     r for r in result["restaurants"]
                     if r["name"] in places]
                 result["reply"] = (
+                    drift_note or
                     (f"Cheaper than {_money(cap)}: " if last else
-                     "Cheapest safe picks first: ")
-                    + result["reply"])
+                     "Cheapest safe picks first: ")) + result["reply"]
             return result
-        if SPICY_RE.match(text):
+        if _is_spicy_command(text):
             return self._search(user_id, profile, text,
                                 params={"spicy": True})
         if text in ("add something sweet", "something sweet"):
@@ -1876,6 +1974,7 @@ class Genie:
                                   params={"city": city_target})
             result["reply"] = (f"Done - your city is now {city_target}.\n"
                                + result["reply"])
+            result["profile"] = profile
             return result
 
         # Diet switch taps: never a hard block. The user chooses.

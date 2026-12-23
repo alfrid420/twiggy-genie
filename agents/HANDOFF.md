@@ -2,11 +2,11 @@
 
 Format per entry: date/time IST · agent · task · result + proof · next · blocker
 
-## Current state (22 Dec 2026, morning)
+## Current state (23 Dec 2026, browser247 deploy)
 - Project: AccioJob Round 2 Twiggy Genie. Live: https://twiggy-genie-e36d.onrender.com/genie
 - Repo: github.com/alfrid420/twiggy-genie (main). Local commits ahead = not live.
-- Tests 176 pass, evals 50/50 offline, exact 7 MCP tools, Groq LLM brain live.
-- 7 bugs fixed (e99919a) and deployed 22 Dec ~07:59 IST. Tina re-test PASSED all 7.
+- Tests 247 pass, evals 60/60 offline, exact 7 MCP tools, Groq LLM brain (llm_unverified until first chat after restart).
+- Cheaper242 + browser247 applied by Judge on main 5fd15b7 (241); Tina code PASS 247/247, browser journey after live confirmation.
 - Nothing submitted. Deadline aim 26 Dec 2026 safe (dashboard says 27 Dec 23:59 IST).
 
 ## Open tasks

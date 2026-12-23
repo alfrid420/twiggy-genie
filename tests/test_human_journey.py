@@ -459,3 +459,100 @@ class CheaperSpicyContextLeakTests(unittest.TestCase):
         # absent reply itself never prints a missing city
         store, g = self._no_city()
         self.assertNotIn("None", g._absent_reply("noodles", None)["reply"])
+
+    def test_same_journey_cheaper_phrasings_after_biryani_block(self):
+        # Tina live 5fd15b7: full journey, then cheaper after the
+        # chicken-biryani veg block still gave 0 dishes, "No safe
+        # chicken biryani...". Phrasings outside the old narrow regex
+        # went to the LLM, and history grounding legitimised its
+        # remembered dish_term. Every phrasing must now act on the
+        # shown alternative cards (Rs 228) and return cheaper cards.
+        leak = lambda m: {"action": "search",
+                          "dish_term": "chicken biryani",
+                          "reply": "Chicken biryani picks!"}
+        for phrase in ("cheaper", "show cheaper", "make it cheaper",
+                       "i want cheaper", "anything cheaper?",
+                       "show me cheaper options please",
+                       "more affordable please"):
+            store = TwiggyStore()
+            store.set_profile("u", diet="veg", allergens=["peanut"],
+                              budget=1000, city="Hyderabad")
+            g = Genie(store, llm_client=leak)
+            for words in ("hello", "dessert under 200", "soup",
+                          "I am feeling sick", "chicken biryani"):
+                g.handle("u", words)
+            r = g.handle("u", phrase)
+            self.assertTrue(r["dishes"], (phrase, r["reply"]))
+            self.assertTrue(all(d["price"] < 228 for d in r["dishes"]),
+                            phrase)
+            self.assertNotIn("No safe chicken biryani", r["reply"],
+                             phrase)
+            self.assertNotIn("chicken", r["reply"].lower(), phrase)
+            self.assertTrue(all("chicken" not in d["name"].lower()
+                                and d["veg_type"] == "veg"
+                                for d in r["dishes"]), phrase)
+        # Spicy phrasings likewise; a named dish still wins.
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          budget=1000, city="Hyderabad")
+        g = Genie(store, llm_client=leak)
+        g.handle("u", "chicken biryani")
+        r = g.handle("u", "make it spicier")
+        self.assertTrue(r["dishes"], r["reply"])
+        self.assertTrue(all(d["spice_level"] >= 3 for d in r["dishes"]))
+        r = g.handle("u", "cheaper chicken biryani")
+        self.assertEqual(r["action"], "diet_switch_offer")
+
+class BrowserHumanFailTests(unittest.TestCase):
+    """Tina browser human FAIL 23 Dec: spicy/profile/browse/photos/drift."""
+
+    def test_only_spicy_after_mild_journey_not_zero(self):
+        store, g = make()
+        g.handle("u", "I like mild food, not spicy")
+        g.handle("u", "something light")
+        r = g.handle("u", "only spicy")
+        self.assertTrue(r["dishes"], r["reply"])
+        self.assertTrue(all(d["spice_level"] >= 3 for d in r["dishes"]))
+
+    def test_only_spicy_low_budget_labelled_above_budget(self):
+        store = TwiggyStore()
+        store.set_profile("u", diet="veg", allergens=["peanut"],
+                          city="Hyderabad", budget=150)
+        r = Genie(store).handle("u", "only spicy")
+        self.assertTrue(r["dishes"], r["reply"])
+        self.assertTrue(all(d["spice_level"] >= 3 for d in r["dishes"]))
+        self.assertIn("above that budget", r["reply"])
+
+    def test_cheaper_after_biryani_no_silent_drift(self):
+        store, g = make()
+        g.handle("u", "chicken biryani")
+        switched = g.handle("u", "Switch to non-veg")
+        self.assertEqual(switched["profile"]["diet"], "any")
+        r = g.handle("u", "cheaper")
+        self.assertTrue(r["dishes"], r["reply"])
+        self.assertTrue(all(d["price"] < 228 for d in r["dishes"]))
+        if not all("biryani" in d["name"].lower() for d in r["dishes"]):
+            self.assertIn("No cheaper safe biryani", r["reply"])
+            self.assertIn("cheapest safe picks instead", r["reply"])
+
+    def test_paneer_biryani_and_thali_photos_not_mismatched(self):
+        from app.images import dish_image_url
+        for dish_id in ("D1", "D9", "D2498", "D77"):
+            paneer = dish_image_url({"name": "Paneer Biryani (Regular)",
+                                     "id": dish_id, "restaurant_id": "R1"})
+            self.assertNotIn("1603133872878", paneer)  # noodle-looking
+            thali = dish_image_url({"name": "Veg Thali (Regular)",
+                                    "id": dish_id, "restaurant_id": "R1"})
+            self.assertNotIn("1563379091339", thali)  # biryani photo
+
+    def test_ui_profile_sync_and_browse_feedback_visible(self):
+        from app.genie_ui import GENIE_PAGE
+        # Chat switch syncs header/toggle/form/localStorage (fresh tab).
+        self.assertIn("syncProfileFromServer(data.profile)", GENIE_PAGE)
+        self.assertIn("localStorage.setItem('twiggyProfile'", GENIE_PAGE)
+        self.assertIn("any: 'nonveg'", GENIE_PAGE)
+        # View menu from Browse inserts into browse grid, not hidden log.
+        self.assertIn("closest('.cards, .dishGrid')", GENIE_PAGE)
+        # Mic/live feedback (liveBar in chat) switches to chat first.
+        self.assertGreaterEqual(
+            GENIE_PAGE.count("showTab('chat');  //"), 2)

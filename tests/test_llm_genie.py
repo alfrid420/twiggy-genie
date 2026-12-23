@@ -810,7 +810,8 @@ class MoodAndImagesTest(unittest.TestCase):
         biryani = dish_image_url({"id": "D0001", "name": "Chicken Biryani"})
         self.assertTrue(any(photo in biryani for photo in (
             "1563379091339", "1596560548464", "1589302168068",
-            "1603133872878")))
+            "1565557623262", "1631452180519", "1585937421612",
+            "1546833999")))  # not 1603133872878: noodle-looking
         # Photo variety: adjacent cards should not all repeat one image.
         from app.core import load_dishes as _load
         urls = [dish_image_url(d) for d in _load()[:200]]
