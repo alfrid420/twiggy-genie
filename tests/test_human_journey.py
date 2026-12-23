@@ -49,11 +49,12 @@ class HumanBackendTests(unittest.TestCase):
         first = g.handle("u", "biryani")
         cap = min(d["price"] for d in first["dishes"])
         r = g.handle("u", "Cheaper options")
-        self.assertTrue(r["dishes"])
-        self.assertTrue(all(d["price"] < cap for d in r["dishes"]))
-        r2 = g.handle("u", "Cheaper options")
-        if min(d["price"] for d in r["dishes"]) <= 184:
-            self.assertIn("already the cheapest", r2["reply"])
+        # Stay biryani or honest none; never drift categories.
+        self.assertTrue(all(d["price"] < cap
+                            and "biryani" in d["name"].lower()
+                            for d in r["dishes"]))
+        if not r["dishes"]:
+            self.assertIn("No cheaper safe biryani", r["reply"])
 
     def test_menu_count_matches_deduped_cards(self):
         store, g = make()
@@ -482,9 +483,14 @@ class CheaperSpicyContextLeakTests(unittest.TestCase):
                           "I am feeling sick", "chicken biryani"):
                 g.handle("u", words)
             r = g.handle("u", phrase)
-            self.assertTrue(r["dishes"], (phrase, r["reply"]))
-            self.assertTrue(all(d["price"] < 228 for d in r["dishes"]),
-                            phrase)
+            # Stay in category or honest none (Tina 6e06051: no
+            # soup/upma drift, labelled or not).
+            self.assertTrue(all(d["price"] < 228
+                                and "biryani" in d["name"].lower()
+                                for d in r["dishes"]), phrase)
+            if not r["dishes"]:
+                self.assertIn("No cheaper safe biryani", r["reply"],
+                              phrase)
             self.assertNotIn("No safe chicken biryani", r["reply"],
                              phrase)
             self.assertNotIn("chicken", r["reply"].lower(), phrase)
@@ -529,11 +535,12 @@ class BrowserHumanFailTests(unittest.TestCase):
         switched = g.handle("u", "Switch to non-veg")
         self.assertEqual(switched["profile"]["diet"], "any")
         r = g.handle("u", "cheaper")
-        self.assertTrue(r["dishes"], r["reply"])
-        self.assertTrue(all(d["price"] < 228 for d in r["dishes"]))
-        if not all("biryani" in d["name"].lower() for d in r["dishes"]):
+        # No drift, labelled or not: biryani cards or honest none.
+        self.assertTrue(all("biryani" in d["name"].lower()
+                            and d["price"] < 228 for d in r["dishes"]),
+                        r["dishes"])
+        if not r["dishes"]:
             self.assertIn("No cheaper safe biryani", r["reply"])
-            self.assertIn("cheapest safe picks instead", r["reply"])
 
     def test_paneer_biryani_and_thali_photos_not_mismatched(self):
         from app.images import dish_image_url
@@ -556,3 +563,57 @@ class BrowserHumanFailTests(unittest.TestCase):
         # Mic/live feedback (liveBar in chat) switches to chat first.
         self.assertGreaterEqual(
             GENIE_PAGE.count("showTab('chat');  //"), 2)
+
+
+class Browser6e06051FailTests(unittest.TestCase):
+    """Tina browser 6e06051 FAIL: only-light, cheaper drift, photos."""
+
+    def test_only_light_after_spicy_journey_not_zero(self):
+        for seq in (["only spicy", "only light"], ["only light"],
+                    ["spicy", "light"], ["I love spicy food", "only light"],
+                    ["hello", "dessert under 200", "soup", "feeling sick",
+                     "chicken biryani", "only spicy", "only light"]):
+            store, g = make()
+            r = None
+            for m in seq:
+                r = g.handle("u", m)
+            self.assertTrue(r["dishes"], (seq, r["reply"]))
+            self.assertTrue(all(d["spice_level"] <= 2
+                                for d in r["dishes"]), seq)
+            self.assertNotIn("mood for", r["reply"])
+
+    def test_cheaper_only_after_biryani_no_soup_upma_drift(self):
+        store, g = make()
+        for m in ["hello", "dessert under 200", "soup", "feeling sick",
+                  "chicken biryani"]:
+            g.handle("u", m)
+        r = g.handle("u", "cheaper only")
+        self.assertTrue(all("biryani" in d["name"].lower()
+                            for d in r["dishes"]), r["dishes"])
+        self.assertNotIn("soup", " ".join(
+            d["name"].lower() for d in r["dishes"]))
+        if not r["dishes"]:
+            self.assertIn("No cheaper safe biryani", r["reply"])
+    def test_photo_pools_no_generic_mismatch(self):
+        from app.images import dish_image_url
+        bad = {
+            # sandwich / pizza / grilled-meat / exact-dessert photos
+            "Aloo Paratha": ("1528735602780",), "Bhel Puri": ("1528735602780",),
+            "Pani Puri": ("1528735602780",),
+            "Chicken Kathi Roll": ("1565299624946",),
+            "Veg Thali": ("1546833999", "1563379091339"),
+            "Dal Makhani": ("1546833999",), "Chole Bhature": ("1546833999",),
+            "Paneer Biryani": ("1603133872878", "1585937421612",
+                               "1546833999"),
+            "Chocolate Brownie": ("Yogurt", "Mango"),
+            "Gulab Jamun": ("Yogurt", "Mango"),
+            "Peanut Chikki": ("Yogurt", "Mango"),
+            "Medu Vada": ("Idli", "upma", "Masaale"),
+            "Grilled Chicken Bowl": ("1512621776951",),
+        }
+        for name, banned in bad.items():
+            for i in range(20):
+                url = dish_image_url({"name": name, "id": f"D{i}",
+                                      "restaurant_id": f"R{i}"})
+                for b in banned:
+                    self.assertNotIn(b, url, (name, url))

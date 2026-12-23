@@ -66,6 +66,7 @@ CHEAPER_RE = re.compile(
     r"\b(?:cheaper|cheap|less expensive|lower[ -]priced?|"
     r"more affordable|budget[ -]friendly)\b")
 SPICY_RE = re.compile(r"\b(?:spicy|spicier|more spice|spice kick)\b")
+LIGHT_RE = re.compile(r"\b(?:light|lighter|not heavy|less heavy)\b")
 
 # Food words -> cuisine to search + dish-name term to prefer.
 FOOD_TERMS = {
@@ -130,6 +131,12 @@ def _has_own_specifiers(text):
 
 def _is_cheaper_command(text):
     return (bool(CHEAPER_RE.search(text))
+            and not _names_own_dish(text)
+            and not _has_own_specifiers(text))
+
+
+def _is_light_command(text):
+    return (bool(LIGHT_RE.search(text))
             and not _names_own_dish(text)
             and not _has_own_specifiers(text))
 
@@ -685,7 +692,15 @@ class Genie:
             for key, value in MOODS[mood]["params"].items():
                 params.setdefault(key, value)
         prefs = session["preferences"]
-        if prefs["spice"] == "spicy" and "spicy" not in params:
+        # Explicit light wins over remembered/LLM spicy (mirror of
+        # only-spicy fix): "only light" after a spicy journey was a
+        # contradictory spicy+light filter / clarifying 0 cards.
+        if params.get("light") and not SPICY_RE.search(text):
+            params.pop("spicy", None)
+        if params.get("spicy") and not LIGHT_RE.search(text):
+            params.pop("light", None)
+        if prefs["spice"] == "spicy" and "spicy" not in params \
+                and not params.get("light"):
             params["spicy"] = True
         # An explicit spicy ask wins over a remembered mild taste:
         # light+spicy filters together match nothing (Tina browser:
@@ -1454,6 +1469,7 @@ class Genie:
             or "status" in text or text.startswith("track")
             or text.startswith("surprise me")
             or _is_cheaper_command(text) or _is_spicy_command(text)
+            or _is_light_command(text)
             or "allergic to everything" in text
             or self._city_change_target(text) is not None
             or self._unsupported_city(text) is not None
@@ -1685,25 +1701,23 @@ class Genie:
                 return found
             result = cheaper_search(ctx_text, ctx_params)
             drift_note = ""
-            if not result["dishes"] and shared_term:
-                # No cheaper dish in the shown category (cheapest open
-                # Hyderabad biryani is Rs228): cheapest safe picks are
-                # allowed only clearly labelled as a category change,
-                # never silent soup/idli drift (Tina browser FAIL).
-                result = cheaper_search(
-                    text, {"budget": int(cap) - 1,
-                           "strict_budget": True})
-                if result["dishes"]:
-                    drift_note = (
-                        f"No cheaper safe {shared_term} under "
-                        f"{_money(cap)} - cheapest safe picks "
-                        "instead: ")
+            # No category drift at all, labelled or not (Tina browser
+            # 6e06051: cheaper-only after biryani showed soup/upma).
+            # No cheaper dish in the shown category = honest none
+            # below, never cheapest-overall substitutes.
             if not result["dishes"]:
                 # Honest none WITHOUT re-rendering the same cards
                 # (Tina: cheaper repeated the same 5 incl. Rs 270).
                 session["last_dishes"] = last
                 result["restaurants"] = []
                 result["reply"] = (
+                    f"No cheaper safe {shared_term} under "
+                    f"{_money(cap)} for your profile - those are "
+                    "already the cheapest safe "
+                    f"{shared_term} picks, so I have not suggested "
+                    "a different category instead. Try 'something "
+                    "light' for cheaper gentle options."
+                    if shared_term else
                     f"Those are already the cheapest safe picks at "
                     f"{_money(cap)} - nothing safe is cheaper for your "
                     "profile, so I have not repeated the same cards "
@@ -1729,6 +1743,9 @@ class Genie:
         if _is_spicy_command(text):
             return self._search(user_id, profile, text,
                                 params={"spicy": True})
+        if _is_light_command(text):
+            return self._search(user_id, profile, "something light",
+                                params={"light": True})
         if text in ("add something sweet", "something sweet"):
             return self._search(user_id, profile, text,
                                 params={"cuisine": "Desserts"})

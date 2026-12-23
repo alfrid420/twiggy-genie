@@ -78,10 +78,10 @@ _COOKED_WIKI = {
 _CATEGORY_PHOTOS = {
     # No 1603133872878 here: it reads as noodles/fried-rice, and
     # Paneer Biryani cards showed it (Tina browser FAIL).
+    # Biryani photos only: curry/grilled plates here read as generic
+    # mismatch on biryani cards (Tina browser 6e06051).
     "biryani": ["1563379091339-03b21ab4a4f8", "1596560548464-f010549b84d7",
-                "1589302168068-964664d93dc0", "1565557623262-b51c2513a641",
-                "1631452180519-c014fe946bc7", "1585937421612-70a008356fbe",
-                "1546833999-b9f581a1996d"],
+                "1589302168068-964664d93dc0"],
     "dosa": [_COOKED_WIKI["dosa1"], _COOKED_WIKI["dosa2"]],
     "south_indian": [_COOKED_WIKI["idli"], _COOKED_WIKI["upma"],
                      _COOKED_WIKI["dosa1"], _COOKED_WIKI["dosa2"]],
@@ -95,46 +95,44 @@ _CATEGORY_PHOTOS = {
                 "1552611052-33e04de081de", "1603133872878-684f208fb84b"],
     "pasta": ["1621996346565-e3dbc646d9a9", "1473093295043-cdd812d0e601",
               "1551183053-bf91a1d81141"],
-    "wrap": ["1528735602780-2552fd46c7af", "1509722747041-616f39b57569",
-             "1565299624946-b28f40a0ae38"],
+    "wrap": ["1528735602780-2552fd46c7af", "1509722747041-616f39b57569"],
     # Prepared bowls only - no raw-ingredient flat-lays.
     "healthy_cooked": ["1512621776951-a57141f2eefd",
                        "1546069901-ba9599a7e63c",
                        _COOKED_WIKI["quinoa_salad"]],
-    "grilled": ["1546833999-b9f581a1996d", "1546069901-ba9599a7e63c",
-                "1512621776951-a57141f2eefd"],
+    "grilled": ["1546833999-b9f581a1996d", "1546069901-ba9599a7e63c"],
+    # No chicken-soup photo here: it is Chicken Clear Soup's exact
+    # photo, and photo-dedupe dropped that card from soup picks.
     "soup": [_COOKED_WIKI["tomato_soup"], _COOKED_WIKI["veg_soup"],
-             _COOKED_WIKI["bean_soup"], _COOKED_WIKI["lentil_soup"],
-             "1547592166-23ac45744acd"],
+             _COOKED_WIKI["bean_soup"], _COOKED_WIKI["lentil_soup"]],
     "shake": ["1577805947697-89e18249d767", "1579954115545-a95591f28bfc"],
-    "dessert": [_COOKED_WIKI["sorbet"], _COOKED_WIKI["yogurt"],
-                _COOKED_WIKI["mousse"], "1563805042-7684c019e1cb",
-                "1488477181946-6428a0291777"],
-    "street": ["1601050690597-df0568f70950", "1567188040759-fb8a883dc6d8",
-               "1528735602780-2552fd46c7af", "1585937421612-70a008356fbe"],
+    # Generic desserts only: exact sorbet/yogurt/mousse photos on
+    # brownie/gulab-jamun/chikki cards are a mismatch (exact dishes
+    # are matched by name above).
+    "dessert": ["1563805042-7684c019e1cb", "1488477181946-6428a0291777",
+                "1551024506-0bccd828d307"],
+    "street": ["1601050690597-df0568f70950", "1567188040759-fb8a883dc6d8"],
     # No biryani photo (1563379091339) in curry/thali pools: Veg
     # Thali cards showed biryani (Tina browser FAIL).
     "curry": ["1585937421612-70a008356fbe", "1631452180519-c014fe946bc7",
-              "1565557623262-b51c2513a641", "1546833999-b9f581a1996d"],
+              "1565557623262-b51c2513a641"],
     "thali": ["1585937421612-70a008356fbe", "1631452180519-c014fe946bc7",
-              "1567188040759-fb8a883dc6d8", "1546833999-b9f581a1996d"],
+              "1567188040759-fb8a883dc6d8"],
     "paneer": [_COOKED_WIKI["paneer"], "1585937421612-70a008356fbe",
                "1631452180519-c014fe946bc7", "1565557623262-b51c2513a641"],
     "chicken_curry": ["1585937421612-70a008356fbe",
                       "1631452180519-c014fe946bc7",
-                      "1546833999-b9f581a1996d"],
+                      "1565557623262-b51c2513a641"],
     # Cooked seafood only: crab curry / fish fry / prawn curry plates.
     # The old raw-fish-market photo is deliberately gone.
-    "seafood_crab": [_COOKED_WIKI["crab"], "1606491956689-2ea866880c84",
-                     "1546833999-b9f581a1996d"],
+    "seafood_crab": [_COOKED_WIKI["crab"], "1606491956689-2ea866880c84"],
     "seafood_fish": [_COOKED_WIKI["fish1"], _COOKED_WIKI["fish2"],
                      "1606491956689-2ea866880c84"],
     "seafood_prawn": [_COOKED_WIKI["prawn1"], _COOKED_WIKI["prawn2"],
                       "1606491956689-2ea866880c84"],
     "rice": ["1603133872878-684f208fb84b", "1596560548464-f010549b84d7",
              "1589302168068-964664d93dc0"],
-    "bread": ["1567188040759-fb8a883dc6d8", "1585937421612-70a008356fbe",
-              "1528735602780-2552fd46c7af"],
+    "bread": ["1567188040759-fb8a883dc6d8", "1601050690597-df0568f70950"],
     "cake": ["1558961363-fa8fdf82db35", "1488477181946-6428a0291777",
              "1551024506-0bccd828d307", "1563805042-7684c019e1cb"],
     "juice": ["1577805947697-89e18249d767", "1579954115545-a95591f28bfc",
@@ -142,13 +140,12 @@ _CATEGORY_PHOTOS = {
     "salad": ["1512621776951-a57141f2eefd", "1546069901-ba9599a7e63c",
               _COOKED_WIKI["quinoa_salad"], _COOKED_WIKI["sprouts_salad"]],
     "breakfast": ["1567188040759-fb8a883dc6d8", "1630383249896-424e482df921",
-                  "1528735602780-2552fd46c7af", "1589301760014-d929f3979dbc"],
+                  "1589301760014-d929f3979dbc"],
     "continental": ["1621996346565-e3dbc646d9a9", "1513104890138-7c749659a591",
                     "1568901346375-23c9450c58cd", "1528735602780-2552fd46c7af"],
-    "snack": ["1601050690597-df0568f70950", "1567188040759-fb8a883dc6d8",
-              "1528735602780-2552fd46c7af", "1585937421612-70a008356fbe"],
+    "snack": ["1601050690597-df0568f70950", "1567188040759-fb8a883dc6d8"],
     "fallback": ["1585937421612-70a008356fbe", "1565557623262-b51c2513a641",
-                 "1563379091339-03b21ab4a4f8", "1603133872878-684f208fb84b"],
+                 "1631452180519-c014fe946bc7"],
 }
 
 # keyword in dish name -> category (specific first, dataset dishes first)
@@ -161,8 +158,8 @@ _KEYWORD_CATEGORY = [
     ("quinoa", "salad"), ("millet", "rice"),
     ("sprouts", "salad"), ("salad", "salad"),
     ("dosa", "dosa"), ("idli", "south_indian"),
-    ("uttapam", "south_indian"), ("upma", "south_indian"),
-    ("medu vada", "south_indian"),
+    ("uttapam", "dosa"), ("upma", "south_indian"),
+    ("medu vada", "street"),
     ("biryani", "biryani"),
     ("chilli paneer", "chinese"), ("manchurian", "chinese"),
     ("kung pao", "chinese"), ("noodle", "noodles"),
@@ -232,7 +229,6 @@ def dish_image_url(dish, cuisine=None):
         ("tomato basil soup", "tomato_soup"),
         ("clear vegetable soup", "veg_soup"),
         ("sweet corn soup", "corn_soup"),
-        ("egg drop soup", "bean_soup"),
         ("chicken clear soup", "chicken_soup"),
     )
     for term, key in exact:
