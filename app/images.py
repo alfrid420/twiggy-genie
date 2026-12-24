@@ -42,6 +42,10 @@ _COOKED_WIKI = {
               "Yogurt%2C%20fruit%2C%20granola%20bowl%20(34999358091).jpg?width=800",
     "mousse": "https://commons.wikimedia.org/wiki/Special:FilePath/"
               "Chocolate%20mousse.jpg?width=800",
+    # Ghee payasam (Kerala): generic dessert pool showed ice-cream/
+    # brownie on Coconut Jaggery Payasam (Tina browser f26172f).
+    "payasam": "https://commons.wikimedia.org/wiki/Special:FilePath/"
+               "Neipayasam.jpg?width=800",
     "tomato_soup": "https://commons.wikimedia.org/wiki/Special:FilePath/"
                    "Tomato%20soup%20(12840946455).jpg?width=800",
     "veg_soup": "https://commons.wikimedia.org/wiki/Special:FilePath/"
@@ -225,7 +229,7 @@ def dish_image_url(dish, cuisine=None):
         ("quinoa", "quinoa_salad"), ("sprouts", "sprouts_salad"),
         ("upma", "upma"), ("idli", "idli"),
         ("sorbet", "sorbet"), ("baked yogurt", "yogurt"),
-        ("chocolate mousse", "mousse"),
+        ("chocolate mousse", "mousse"), ("payasam", "payasam"),
         ("tomato basil soup", "tomato_soup"),
         ("clear vegetable soup", "veg_soup"),
         ("sweet corn soup", "corn_soup"),

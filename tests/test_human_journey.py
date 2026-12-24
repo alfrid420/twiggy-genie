@@ -617,3 +617,32 @@ class Browser6e06051FailTests(unittest.TestCase):
                                       "restaurant_id": f"R{i}"})
                 for b in banned:
                     self.assertNotIn(b, url, (name, url))
+
+class BrowserF26172fFailTests(unittest.TestCase):
+    def test_payasam_exact_photo_not_ice_cream_brownie(self):
+        store, g = make()
+        r = g.handle("u", "dessert under 200")
+        payasam = [d for d in r["dishes"] if "payasam" in d["name"].lower()]
+        self.assertTrue(payasam)
+        self.assertIn("Neipayasam", payasam[0]["image_url"])
+
+    def test_chicken_biryani_no_paneer_veg_mix(self):
+        store, g = make(diet="non-veg")
+        r = g.handle("u", "chicken biryani")
+        self.assertTrue(r["dishes"])
+        self.assertTrue(all("chicken" in d["name"].lower()
+                            and "biryani" in d["name"].lower()
+                            for d in r["dishes"]), r["dishes"])
+        # Veg profile: labelled alternatives stay paneer/veg.
+        store, g = make()
+        r = g.handle("u", "chicken biryani")
+        self.assertEqual(r["action"], "diet_switch_offer")
+        self.assertTrue(all("biryani" in d["name"].lower()
+                            for d in r["dishes"]))
+        r = g.handle("u", "switch to non-veg")
+        self.assertTrue(all("chicken" in d["name"].lower()
+                            for d in r["dishes"]), r["dishes"])
+
+    def test_preview_bubble_not_word_animated(self):
+        from app.genie_ui import GENIE_PAGE
+        self.assertIn("data.action !== 'preview'", GENIE_PAGE)

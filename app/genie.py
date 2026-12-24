@@ -835,6 +835,24 @@ class Genie:
                             term in dish["name"].lower()
                             for term in DESSERT_DISH_TERMS):
                         continue
+                    # Explicit qualifier+dish ("chicken biryani")
+                    # must not mix paneer/veg variants (Tina
+                    # browser f26172f); veg-profile alternatives
+                    # are the labelled diet_switch_offer path.
+                    # "veg" is not a name qualifier: paneer biryani
+                    # is a veg alternative (diet filter owns veg).
+                    qualifiers = [q for q in ("chicken", "mutton",
+                                              "egg", "paneer",
+                                              "fish", "prawn")
+                                  if re.search(r"\b" + q + r"\b", text)
+                                  and q not in (dish_term or "")
+                                  and not (diet == "veg" and q in (
+                                      "chicken", "mutton", "egg",
+                                      "fish", "prawn"))]
+                    if use_term and dish_term and qualifiers and not all(
+                            q in dish["name"].lower()
+                            for q in qualifiers):
+                        continue
                     if use_term and dish_term and not (
                             dish_term in dish["name"].lower()
                             or any(term in dish["name"].lower()

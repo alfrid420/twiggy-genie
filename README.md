@@ -6,7 +6,7 @@ One shop, two doors. Humans order through the Genie chat website. AI assistants 
 
 **Live:** https://twiggy-genie-e36d.onrender.com/genie
 **MCP endpoint:** `https://twiggy-genie-e36d.onrender.com/mcp`
-**Proof:** 250 unit tests · evals 60/60 · exact 7 MCP tools
+**Proof:** 253 unit tests · evals 60/60 · exact 7 MCP tools
 
 Built for the AccioJob India AI Open, Round 2 — AI Engineer (Build).
 
@@ -66,7 +66,7 @@ With `GROQ_API_KEY` set, a Groq-hosted model understands natural phrasing and pr
 ## Tests and evals
 
 ```bash
-.venv/bin/python -m unittest discover -s tests   # 250 tests
+.venv/bin/python -m unittest discover -s tests   # 253 tests
 .venv/bin/python evals/run_evals.py             # 60/60: 40 intents + 20 guardrail scenarios
 ```
 

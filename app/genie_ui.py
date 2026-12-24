@@ -1162,7 +1162,9 @@ async function send(message, displayText, voiceTurn) {
     typing.remove();
     if (data.profile) syncProfileFromServer(data.profile);
     addMsg(data.reply || friendlyDetail(data.detail), 'genie',
-           !voiceTurn && data.action !== 'menu',
+           !voiceTurn && data.action !== 'menu' &&
+           data.action !== 'preview',  // full totals at once, never
+           // word-by-word truncated at "tax Rs" (Tina f26172f)
            data.action === 'menu');
     renderCards(data, voiceTurn || liveMode);
     if (data.cart) renderCart(data.cart, data.action === 'cart');
