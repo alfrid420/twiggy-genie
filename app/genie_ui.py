@@ -479,7 +479,7 @@ async function authFetch(url, options, timeoutMs) {
 function friendlyDetail(detail, fallback) {
   if (!detail || /bearer|token|unauthori[sz]ed/i.test(String(detail)))
     return fallback || 'Reconnecting to Genie - please try that again.';
-  return String(detail).replace(/\b[DR]\d{3,4}\b/g, 'that item')
+  return String(detail).replace(/\b[DRS]\d{3,4}\b/g, 'that item')
     .replace(/replace_cart/g, 'starting a new cart')
     .replace(/confirmation_id/g, 'preview');
 }

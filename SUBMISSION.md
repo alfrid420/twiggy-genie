@@ -4,7 +4,7 @@
 
 Twiggy Genie is a food-ordering agent you can use from any AI assistant over MCP, plus a Genie chat app at /genie — both call the same Python core, so the rules can never disagree.
 Diet, allergen, budget and closed-restaurant guardrails live in code, and no order is placed without a preview and a one-time confirmation ID the user explicitly confirms.
-It passes 253 unit tests and 60/60 end-to-end evals (40 dataset intents + 20 guardrail scenarios), with identity taken only from the eval bearer token.
+It passes 254 unit tests and 60/60 end-to-end evals (40 dataset intents + 20 guardrail scenarios), with identity taken only from the eval bearer token.
 
 ## Walkthrough learn-lines (one per task, say in your own words)
 

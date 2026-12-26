@@ -646,3 +646,25 @@ class BrowserF26172fFailTests(unittest.TestCase):
     def test_preview_bubble_not_word_animated(self):
         from app.genie_ui import GENIE_PAGE
         self.assertIn("data.action !== 'preview'", GENIE_PAGE)
+
+class SupplementalAddNoDishListTests(unittest.TestCase):
+    def test_mango_sorbet_add_from_browse_card_no_prior_list(self):
+        # Live bug 26 Dec: veg under Rs300, Mango Sorbet card Add ->
+        # "I do not have a dish list to add from yet". Browse/safe-picks
+        # cards send 'add S####' with no chat dish list in session;
+        # _resolve_dish only matched official D#### ids.
+        store, g = make()
+        store.set_profile("u", budget=300)
+        sorbet = next(d for d in store.dishes.values()
+                      if d["name"] == "Mango Sorbet Cup"
+                      and store.restaurants[d["restaurant_id"]]["city"]
+                      == "Hyderabad")
+        self.assertTrue(sorbet["id"].startswith("S"))
+        self.assertLessEqual(sorbet["price"], 300)
+        r = g.handle("u", "add " + sorbet["id"].lower())
+        self.assertEqual(r["action"], "added", r["reply"])
+        self.assertNotIn("dish list", r["reply"])
+        self.assertNotRegex(r["reply"], r"\b[DS]\d{4}\b")
+        items = store.view_cart("u")["items"]
+        self.assertEqual([(i["dish_id"], i["name"]) for i in items],
+                         [(sorbet["id"], "Mango Sorbet Cup")])

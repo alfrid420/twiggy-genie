@@ -1074,7 +1074,7 @@ class Genie:
                     message + ". Reply 'replace cart' to start a new cart "
                     "with this dish, or keep your current cart.",
                     "replace_blocked", cart=self.store.view_cart(user_id))
-            friendly = re.sub(r"\b[DR]\d{3,4}\b", "that dish", message)
+            friendly = re.sub(r"\b[DRS]\d{3,4}\b", "that dish", message)
             friendly = friendly.replace("replace_cart", "starting a new cart")
             return self._reply("I could not add that: " + friendly,
                                "add_blocked", cart=self.store.view_cart(user_id))
@@ -1092,7 +1092,7 @@ class Genie:
         if re.search(r"\badd\s+(it|that|this)\b", text) \
                 and session["last_dishes"]:
             return session["last_dishes"][0]["id"]
-        match = re.search(r"\b(d\d{4})\b", text)
+        match = re.search(r"\b([ds]\d{4})\b", text)
         if match:
             return match.group(1).upper()
         match = re.search(r"\badd\s+(?:(\d+)\s*x\s*)?(\d+)\b", text)
@@ -1938,7 +1938,7 @@ class Genie:
 
         if text != "add something spicy" and (
                 text.startswith("add ") or re.search(
-                    r"\badd\s+(d\d{4}|\d+|it|that|this|the)\b", text)):
+                    r"\badd\s+([ds]\d{4}|\d+|it|that|this|the)\b", text)):
             dish_id = self._resolve_dish(session, text)
             if not dish_id:
                 return self._reply(
